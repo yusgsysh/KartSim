@@ -236,7 +236,7 @@ kart_write_state() {
   # $1: install mode (cuda/cpu), $2: interpreter used
   local mode="$1" python="$2" node_version wheels resources
   node_version="$(node --version 2>/dev/null || echo '')"
-  wheels="$(ls "$KART_OFFLINE/python-wheels"/*.whl 2>/dev/null | wc -l)"
+  wheels="$({ ls "$KART_OFFLINE/python-wheels"/*.whl 2>/dev/null; ls "$KART_OFFLINE/python-wheels-cuda"/*.whl 2>/dev/null; } | wc -l)"
   resources="$("$KART_HOST_PYTHON" - <<'PY' 2>/dev/null || echo '{}'
 import json, os, sys
 sys.path.insert(0, os.environ["KART_OFFLINE"])

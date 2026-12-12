@@ -37,7 +37,7 @@ kart-train/   训练程序（webclone/rl/train.py）与它的文档
 kart-native/  C++ 引擎源码
 assets/       __p3553 索引（随包）+ p3553 容器（你导入）
 configs/      ppo.yaml：默认训练配置
-offline/      python、python-wheels、node、node-packages
+offline/      python（独立 3.11）、python-wheels（CPU）、python-wheels-cuda、node、node-packages
 manifests/    构建信息、依赖清单、运行清单、资源清单、SHA256SUMS
 scripts/      install / doctor / train / evaluate / benchmark / uninstall
 docs/         INSTALL、TRAINING、TROUBLESHOOTING、OFFLINE_AUDIT、OFFLINE-REPORT、BUILD
