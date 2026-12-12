@@ -9,7 +9,6 @@ be read, tested and reused. Every sub-command writes the file that
     facts.py wheels   results/python-wheels.json <dist/python> <wheels> <wheels-cuda>
     facts.py node     results/node-runtime.json <node-dir> <npm-cache.tar> <package-lock.json>
     facts.py physics  results/physics-tests.json <exit-code> <log>
-    facts.py training results/training-tests.json <ok|failed> "<groups>"
     facts.py rpms     results/rpms.json <log>
     facts.py package  results/package.json <stage-dir> <version>
 """
@@ -153,11 +152,6 @@ def physics(results: str, code: str, log: str, typecheck: str = "success") -> in
     return 0 if payload["status"] == "ok" else 1
 
 
-def training(results: str, status: str, groups: str) -> int:
-    write(results, {"status": status, "groups": groups})
-    return 0 if status == "ok" else 1
-
-
 def rpms(results: str, log: str) -> int:
     text = Path(log).read_text("utf-8", errors="replace") if Path(log).is_file() else ""
     provided = []
@@ -229,7 +223,6 @@ COMMANDS = {
     "wheels": (wheels, 4),
     "node": (node, 4),
     "physics": (physics, 4),
-    "training": (training, 3),
     "rpms": (rpms, 2),
     "package": (package, 3),
 }

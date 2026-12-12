@@ -1,0 +1,11 @@
+# 需要「已准备好的检出」的测试：p3553 容器（3.5 GiB，版权原因不在公开仓库里）
+# 或者由它派生出来的 kart-profiles.json。公开检出上它们必然失败，而且和这个
+# 离线包本身没关系，所以跳过并在报告里写明原因，而不是假装通过。
+#
+# 格式：<组名>:<unittest 模块名 | node 脚本名>   # 原因
+# 整组跳过写：group:<组名>
+
+rl:test_panel_replays   # 面板把 webclone/site 的整个资源目录当静态文件服务，404 来自缺资源
+rl:test_panel_kart      # panel.karts() 读 kart-profiles.json（从游戏资源导出），没有它 grade 是 None
+group:bench             # 每个脚本都要从 p3553 归档里抽赛道（site/__p3553 + 容器）
+group:setup-check       # 检查的是「这台机器装好了没有」，不是代码本身

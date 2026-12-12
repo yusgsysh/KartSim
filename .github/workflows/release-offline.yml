@@ -364,7 +364,8 @@ jobs:
           # Artifacts do not carry file modes: restore them before using the runtime.
           chmod -R u+rwX dist/python/bin dist/bin
           chmod 755 dist/bin/uv dist/python/bin/python3*
-          dist/bin/uv venv --python "$PWD/dist/python/bin/python3" /tmp/venv
+          # --seed puts pip in the venv: upstream's worker tests import pip._vendor.
+          dist/bin/uv venv --seed --python "$PWD/dist/python/bin/python3" /tmp/venv
           dist/bin/uv pip install --python /tmp/venv/bin/python --no-index --find-links dist/wheels \
             --no-progress -r dist/results/requirements.lock
           /tmp/venv/bin/python -c 'import numpy, torch;print(numpy.__version__, torch.__version__)'
@@ -377,19 +378,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p results
-          status="ok"
-          groups=""
-          for group in rl farm live bench race race-viewer map-viewer setup-check; do
-            echo "== $group =="
-            if /tmp/venv/bin/python kart-train/webclone/run_tests.py --only "$group"; then
-              groups="$groups $group:pass"
-            else
-              groups="$groups $group:fail"
-              status="failed"
-            fi
-          done
-          python3 offline/ci/facts.py training results/training-tests.json "$status" "$groups"
-      - uses: actions/upload-artifact@v4
+          # Runs run_tests.py's own groups minus the ones that need the p3553
+          # containers (offline/ci/needs-resources.txt says why each is skipped).
+          # With the venv's interpreter, so the spawned unit tests see numpy/torch.
+          /tmp/venv/bin/python offline/ci/trainer-tests.py --out results/training-tests.json      - uses: actions/upload-artifact@v4
         with: { name: results-training, path: results/, retention-days: 7 }
 
   # Job 9：组装目录、写 manifests、加报告快照、打 ZIP。
