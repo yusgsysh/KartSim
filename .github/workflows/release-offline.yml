@@ -381,7 +381,8 @@ jobs:
           # Runs run_tests.py's own groups minus the ones that need the p3553
           # containers (offline/ci/needs-resources.txt says why each is skipped).
           # With the venv's interpreter, so the spawned unit tests see numpy/torch.
-          /tmp/venv/bin/python offline/ci/trainer-tests.py --out results/training-tests.json      - uses: actions/upload-artifact@v4
+          /tmp/venv/bin/python offline/ci/trainer-tests.py --out results/training-tests.json
+      - uses: actions/upload-artifact@v4
         with: { name: results-training, path: results/, retention-days: 7 }
 
   # Job 9：组装目录、写 manifests、加报告快照、打 ZIP。
