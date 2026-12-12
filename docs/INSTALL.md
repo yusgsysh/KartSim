@@ -22,16 +22,19 @@
 
 Release 页面的文件：
 
-| 文件 | 用途 |
-|---|---|
-| `kartsim-train-fedora-x86_64-vX.Y.Z.zip` | 主包（代码、引擎、Python、Node、npm 缓存、CPU/CUDA 之外的一切） |
-| `kartsim-train-...-cuda-wheels.zip.part01..N` | CUDA 版 torch + CUDA 运行库，**超过 GitHub 单文件 2 GiB 限制所以分卷** |
-| `SHA256SUMS` | 所有资产的校验值 |
+| 文件 | 用途 | 大小 |
+|---|---|---|
+| `kartsim-train-fedora-x86_64-vX.Y.Z.zip` | 主包：代码、C++ 引擎、Python 3.11、Node、npm 缓存、**CPU 版** torch | 约 0.4–0.9 GiB |
+| `kartsim-wheels-cuda128-cp311-vX.Y.Z.zip.part000..N` | **CUDA 版** torch + CUDA 运行库 | 约 2–3.5 GiB，分成多卷 |
+| `SHA256SUMS` | 所有资产的校验值 | 几 KiB |
 
-只用 CPU 时可以跳过 CUDA 分卷：包里已经带了不依赖 CUDA 的部分，`doctor` 会说明。
+- 只用 CPU：只下载主包，直接装。
+- 用 RTX 2060：主包 + CUDA 分卷。分卷超过 GitHub 单文件 2 GiB 的限制，所以拆开了，
+  用 `scripts/join-wheels.sh` 合并。
 
-> 如果主包里的 `offline/python-wheels/` 是空的（有些发布只想给代码），那就必须用
-> CUDA 分卷或者 `install-online.sh`。
+> CUDA 版和 CPU 版的 wheel 不能混在同一个目录里：CUDA 版放
+> `offline/python-wheels-cuda/`，主包里的 CPU 版放 `offline/python-wheels/`。
+> 安装器按 `--cuda` 或有没有显卡自动选。
 
 ## 3. 解压、校验
 

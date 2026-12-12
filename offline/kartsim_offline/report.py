@@ -96,9 +96,10 @@ def rows(results: dict) -> list:
         "component": "C++ Native",
         "packaged": _cell(YES if native.get("elf") else NO),
         "install": _cell(YES if done("native-binary") else UNKNOWN),
-        "run": _cell(YES if done("native-entropy") else UNKNOWN,
-                     "" if done("native-entropy") else "未在断网环境运行"),
-        "note": "kart-native-env；上游没有在 x86_64 上运行过，本包在 CI 中补做了逐拍对比",
+        "run": _cell(YES if done("native-binary") and steps.get("native-parity") in (None, "pass") else UNKNOWN,
+                     "" if done("native-binary") else "未在断网环境运行"),
+        "note": "kart-native-env；上游没有在 x86_64 上运行过，本包在 CI 中补做了逐拍对比"
+                + ("（通过）" if steps.get("native-parity") == "pass" else ""),
     })
     table.append({
         "component": "系统动态库",
@@ -194,13 +195,14 @@ def build(results_folder: Path) -> str:
         detail = "; ".join(f"{key}={value}" for key, value in entry.items() if key != "status")
         lines.append(f"- **{title}**：{entry.get('status', 'unknown')}（{detail or '无细节'}）")
     lines += ["", "## 5. 明确没有做到的部分", ""]
+    steps = {step.get("name"): step.get("status") for step in offline.get("steps", [])}
     gaps = []
     if not offline.get("steps"):
         gaps.append("没有断网安装/运行结果。")
     if offline.get("skipped_reason"):
         gaps.append(offline["skipped_reason"])
-    if not results.get("native", {}).get("parity"):
-        gaps.append("C++ 引擎与 JS 引擎的逐拍一致性对比没有在本机构建中执行。")
+    if steps.get("native-parity") != "pass":
+        gaps.append("C++ 引擎与 JS 引擎的逐拍一致性对比没有在本机构建中通过。")
     if not results.get("benchmark", {}).get("runs"):
         gaps.append("没有在 NVIDIA 硬件上测过吞吐。")
     gaps.append("游戏资源容器不在包内（版权原因），首次运行需要玩家导入。")

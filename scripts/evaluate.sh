@@ -65,7 +65,11 @@ for field in kart kart_build mode speed_version speed_tier repeat laps steer_cho
   flag="--${field//_/-}"
   ARGS+=("$flag" "$value")
 done
-if [ "$(read_field finish_drift_guard)" = "0" ]; then ARGS+=(--no-finish-drift-guard); else ARGS+=(--finish-drift-guard); fi
+drift="$(read_field finish_drift_guard)"
+case "$drift" in
+  1) ARGS+=(--finish-drift-guard) ;;
+  0) ARGS+=(--no-finish-drift-guard) ;;
+esac
 [ -n "$RACES" ] && ARGS+=(--races "$RACES")
 if [ -n "$NAME" ]; then ARGS+=(--name "$NAME"); else ARGS+=(--name "eval-${MAP}-$(date -u +%Y%m%d-%H%M%S)"); fi
 

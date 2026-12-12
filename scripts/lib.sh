@@ -17,6 +17,7 @@ KART_NATIVE="$KART_ROOT/bin/kart-native-env"
 KART_UV="$KART_ROOT/bin/uv"
 KART_MANIFESTS="$KART_ROOT/manifests"
 KART_OFFLINE="$KART_ROOT/offline"
+export KART_OFFLINE KART_VENV KART_VENV_PY KART_NODE_DIR KART_MANIFESTS
 
 if [ -t 1 ]; then
   KART_C_RESET=$'\033[0m'; KART_C_RED=$'\033[31m'; KART_C_GREEN=$'\033[32m'
@@ -158,13 +159,14 @@ kart_create_venv() {
 }
 
 kart_check_abi() {
-  local abi count
+  local abi count tags
   abi="$("$KART_VENV_PY" -c 'import sys;print("cp%d%d" % sys.version_info[:2])')"
   count="$(ls "${KART_WHEELS:-$KART_OFFLINE/python-wheels}" 2>/dev/null | grep -c -- "$abi" || true)"
   if [ "${count:-0}" -eq 0 ]; then
-    kart_die "wheel 目录里没有给 $abi 的包：这个包的 wheel 按某个固定 ABI 编译。
-当前解释器是 $("$KART_VENV_PY" -c 'import sys;print(sys.version.split()[0])')。
-请用包里的独立 Python：./scripts/install-offline.sh --python \"$KART_OFFLINE/python/bin/python3\""
+    tags="$(ls "${KART_WHEELS:-$KART_OFFLINE/python-wheels}" 2>/dev/null | grep -o 'cp3[0-9]*' | sort -u | tr '\n' ' ')"
+    kart_die "这个包里的 wheel 是给 ${tags:-未知 ABI} 的，而当前解释器是 $("$KART_VENV_PY" -c 'import sys;print(sys.version.split()[0])')（$abi）。
+wheel 和解释器必须同一个 ABI：请确认 offline/python 是包内自带的 Python 3.11 没有被替换过，
+或者换一个与你的 Python 版本匹配的包。"
   fi
   kart_ok "$count 个 wheel 适用于 $abi"
 }

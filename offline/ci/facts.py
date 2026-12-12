@@ -135,7 +135,7 @@ def node(results: str, node_dir: str, cache: str, lock: str) -> int:
     return 0 if payload["status"] == "ok" else 1
 
 
-def physics(results: str, code: str, log: str) -> int:
+def physics(results: str, code: str, log: str, typecheck: str = "success") -> int:
     text = Path(log).read_text("utf-8", errors="replace") if Path(log).is_file() else ""
 
     def field(pattern: str):
@@ -144,7 +144,7 @@ def physics(results: str, code: str, log: str) -> int:
 
     payload = {
         "status": "ok" if int(code) == 0 else "failed",
-        "typecheck": "pass",
+        "typecheck": "pass" if typecheck in ("pass", "success") else "fail",
         "tests": field(r"# tests (\d+)"),
         "passed": field(r"# pass (\d+)"),
         "failed": field(r"# fail (\d+)"),
@@ -222,7 +222,7 @@ COMMANDS = {
     "pbs": (pbs, 1),
     "wheels": (wheels, 4),
     "node": (node, 4),
-    "physics": (physics, 3),
+    "physics": (physics, 4),
     "training": (training, 3),
     "rpms": (rpms, 2),
     "package": (package, 3),

@@ -134,7 +134,7 @@ def run(layout: Layout, source: Path | None, full: bool, copy: bool, check_only:
     if report["pointers"]:
         raise util.Problem(
             f"{len(report['pointers'])} 个文件是 git-lfs 指针而不是资源本体"
-            f"（例如 {report['pointers'][0]}，只有 {len(POINTER)} 字节左右）。\n"
+            f"（例如 {report['pointers'][0]}，只有一百多字节）。\n"
             "在那个 KartSim 检出里先运行：git lfs install && git lfs pull --include='mirror/p3553/**'\n"
             "或者用 kart-train/webclone/fetch_packs.py 下载。"
         )

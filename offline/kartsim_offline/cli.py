@@ -24,21 +24,29 @@ from .paths import layout as make_layout
 
 def cmd_doctor(args) -> int:
     report_ = doctor.run(make_layout(args.root), full=args.full)
+    gate = args.gate
     if args.json:
         print(json.dumps(report_.as_json(), indent=1, ensure_ascii=False))
     else:
+        scope_name = {"install": "安装", "cuda": "CUDA", "train": "训练"}
         for check in report_.checks:
-            mark = {"ok": "好", "warn": "警告", "block": "错误"}[check.status]
-            print(f"  [{mark}] {check.name}：{check.detail}", flush=True)
+            status = check.status
+            suffix = ""
+            if status == doctor.BLOCK and gate not in ("", "any") and check.blocks != gate:
+                # Not this phase's problem: say so instead of stopping the reader.
+                status = doctor.WARN
+                suffix = f"（只影响{scope_name.get(check.blocks, '后续')}）"
+            mark = {"ok": "好", "warn": "警告", "block": "错误"}[status]
+            print(f"  [{mark}] {check.name}：{check.detail}{suffix}", flush=True)
         print()
-        if report_.failures:
-            print(f"有 {len(report_.failures)} 项会阻止使用：")
-            for check in report_.failures:
-                scope = {"install": "安装", "cuda": "CUDA", "train": "训练"}.get(check.blocks, "")
-                print(f"  - {check.name}（{scope or '一般'}）：{check.detail}")
+        blocking = doctor.gate_failures(report_, gate)
+        if blocking:
+            print(f"有 {len(blocking)} 项会阻止{scope_name.get(gate, '使用')}：")
+            for check in blocking:
+                print(f"  - {check.name}：{check.detail}")
         else:
             print("没有阻止使用的问题。")
-    return 1 if doctor.gate_failures(report_, args.gate) else 0
+    return 1 if doctor.gate_failures(report_, gate) else 0
 
 
 def cmd_verify(args) -> int:
@@ -96,17 +104,22 @@ def cmd_report(args) -> int:
 
 
 def cmd_build(args) -> int:
+    from pathlib import Path
+
+    def path(value):
+        return Path(value).expanduser().resolve() if value else None
+
     build = builder.Build(
         version=args.version,
         commit=args.commit,
-        dest=args.dest,
-        wheels=args.wheels_dir,
-        wheels_cuda=args.cuda_wheels_dir,
-        node=args.node_dir,
-        node_modules_cache=args.npm_cache,
-        python=args.python_dir,
-        uv=args.uv,
-        native=args.native,
+        dest=path(args.dest),
+        wheels=path(args.wheels_dir),
+        wheels_cuda=path(args.cuda_wheels_dir),
+        node=path(args.node_dir),
+        node_modules_cache=path(args.npm_cache),
+        python=path(args.python_dir),
+        uv=path(args.uv),
+        native=path(args.native),
         lock=args.lock,
         cuda_lock=args.cuda_lock,
         fedora=args.fedora,
@@ -202,6 +215,7 @@ def main(argv=None) -> int:
     try:
         return args.func(args)
     except util.Problem as error:
+        sys.stdout.flush()
         print(f"\n[错误] {error}", file=sys.stderr)
         return 1
 

@@ -186,7 +186,13 @@ def check_wheels(report: Report, layout: Layout, full: bool = False) -> None:
         report.ok("CUDA wheel 目录", f"{len(found['cuda'])} 个 wheel（offline/python-wheels-cuda）")
     else:
         report.warn("CUDA wheel 目录", "没有 offline/python-wheels-cuda：只能用 CPU 训练。", blocks="cuda")
-    bad = [name for name in names if "manylinux" not in name and "linux_" not in name]
+    def platform_ok(name: str) -> bool:
+        """A wheel's platform tag: 'any' (pure Python) or a linux x86_64 tag."""
+        stem = name[:-4] if name.endswith(".whl") else name
+        platform = stem.split("-")[-1]
+        return platform == "any" or "manylinux" in platform or "linux_x86_64" in platform
+
+    bad = [name for name in names if not platform_ok(name)]
     if bad:
         report.block("wheel 平台", "不是本平台可安装的 wheel：" + "、".join(bad[:4]), blocks="install")
     report.ok("wheel 数量", f"{len(names)} 个（{primary}）")

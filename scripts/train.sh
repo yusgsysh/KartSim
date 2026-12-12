@@ -46,12 +46,7 @@ PY
 fi
 
 [ -f "$CONFIG" ] || kart_die "没有配置文件：$CONFIG"
-kart_require_venv
 kart_use_node || kart_die "没有 Node.js。训练用的模拟引擎是一个 node 进程。"
-if [ ! -d "$KART_ROOT/assets/p3553" ] || [ -z "$(ls -A "$KART_ROOT/assets/p3553" 2>/dev/null | grep -v IMPORT.md || true)" ]; then
-  kart_die "游戏资源还没导入。先运行：
-  ./scripts/import-resources.sh --mirror /你的/KartSim/mirror"
-fi
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
@@ -90,6 +85,12 @@ if [ $DRY -eq 1 ]; then
   printf '\n\n'
   kart_say "  运行目录：$run_dir"
   exit 0
+fi
+
+kart_require_venv
+if [ ! -d "$KART_ROOT/assets/p3553" ] || [ -z "$(ls -A "$KART_ROOT/assets/p3553" 2>/dev/null | grep -v IMPORT.md || true)" ]; then
+  kart_die "游戏资源还没导入。先运行：
+  ./scripts/import-resources.sh --mirror /你的/KartSim/mirror"
 fi
 
 mkdir -p "$run_dir"

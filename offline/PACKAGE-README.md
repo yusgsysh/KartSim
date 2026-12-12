@@ -40,7 +40,7 @@ configs/      ppo.yaml：默认训练配置
 offline/      python、python-wheels、node、node-packages
 manifests/    构建信息、依赖清单、运行清单、资源清单、SHA256SUMS
 scripts/      install / doctor / train / evaluate / benchmark / uninstall
-docs/         INSTALL、TRAINING、TROUBLESHOOTING、OFFLINE-AUDIT、OFFLINE-REPORT、BUILD
+docs/         INSTALL、TRAINING、TROUBLESHOOTING、OFFLINE_AUDIT、OFFLINE-REPORT、BUILD
 ```
 
 ## 先读哪一份
@@ -49,7 +49,7 @@ docs/         INSTALL、TRAINING、TROUBLESHOOTING、OFFLINE-AUDIT、OFFLINE-REP
 - 怎么训练、怎么续训、怎么评测：[docs/TRAINING.md](docs/TRAINING.md)
 - 出问题：[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)
 - 这个包到底能离线到什么程度：[docs/OFFLINE-REPORT.md](docs/OFFLINE-REPORT.md)
-- 打包依据（依赖从哪来、版权边界、为什么没有 TensorBoard）：[docs/OFFLINE-AUDIT.md](docs/OFFLINE-AUDIT.md)
+- 打包依据（依赖从哪来、版权边界、为什么没有 TensorBoard）：[docs/OFFLINE_AUDIT.md](docs/OFFLINE_AUDIT.md)
 
 ## 版权
 

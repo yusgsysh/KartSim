@@ -44,7 +44,11 @@ if command -v sha256sum >/dev/null 2>&1; then
 fi
 
 kart_say ""
-kart_say "下一步："
+kart_say "下一步（CPU 与 CUDA 的 wheel 分开放，不能混）："
 kart_say "  unzip -q $out -d /tmp/kartsim-wheels"
-kart_say "  cp /tmp/kartsim-wheels/*.whl $KART_ROOT/offline/python-wheels/"
-kart_say "  ./scripts/install-offline.sh"
+kart_say "  mkdir -p $KART_ROOT/offline/python-wheels-cuda"
+kart_say "  mv /tmp/kartsim-wheels/*.whl $KART_ROOT/offline/python-wheels-cuda/"
+kart_say "  ./scripts/install-offline.sh --cuda"
+kart_say ""
+kart_say "说明：offline/python-wheels/ 里是 CPU 版的 torch，CUDA 版放在"
+kart_say "offline/python-wheels-cuda/；安装器按 --cuda / 有没有显卡自动选。"

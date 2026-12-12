@@ -111,15 +111,18 @@ def verify_manifests(layout: Layout, result: Result) -> None:
 
 
 def verify_wheels(layout: Layout, result: Result) -> None:
-    """Every wheel must match the digest recorded in dependency-manifest.json."""
+    """Wheels must match dependency-manifest.json; the CUDA wheelhouse is optional."""
     manifest = layout.manifest("dependency-manifest.json")
-    groups = (("wheels", layout.wheels), ("cuda_wheels", layout.wheels_cuda))
+    groups = (("wheels", layout.wheels, True), ("cuda_wheels", layout.wheels_cuda, False))
     any_group = False
-    for key, directory in groups:
+    for key, directory, required in groups:
         entries = manifest.get(key) or []
         if not entries:
             continue
         any_group = True
+        if not required and not directory.exists():
+            result.warn(f"{key}：{directory.relative_to(layout.root)} 没有下载（CUDA 是单独的分卷，只用 CPU 时不需要）")
+            continue
         missing = 0
         for entry in entries:
             name, digest = entry.get("name"), entry.get("sha256")
@@ -131,8 +134,12 @@ def verify_wheels(layout: Layout, result: Result) -> None:
                 result.fail(f"wheel 校验失败：{name}")
         present = len(list(directory.glob("*.whl"))) if directory.is_dir() else 0
         if missing:
-            result.fail(f"{missing} 个 {key} 不在 {directory.relative_to(layout.root)}"
-                        f"（共记录 {len(entries)} 个，目录里有 {present} 个）")
+            message = (f"{missing} 个 {key} 不在 {directory.relative_to(layout.root)}"
+                       f"（共记录 {len(entries)} 个，目录里有 {present} 个）")
+            if required:
+                result.fail(message)
+            else:
+                result.warn(message)
         else:
             result.checked += present
     if not any_group:

@@ -182,4 +182,5 @@ class Layout:
 
 
 def layout(root: Path | None = None) -> Layout:
-    return Layout((root or util.package_root()).resolve())
+    base = Path(root) if root else util.package_root()
+    return Layout(base.resolve())

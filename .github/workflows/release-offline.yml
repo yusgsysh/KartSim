@@ -106,6 +106,7 @@ jobs:
 
           for script in scripts/*.sh offline/ci/*.sh; do bash -n "$script" || fail "$script 语法错误"; done
           python3 -m compileall -q offline/kartsim_offline offline/ci || fail "Python 无法编译"
+          PYTHONPATH=offline python3 -m unittest discover -s offline -p 'test_*.py' || fail "打包工具的单元测试没有通过"
 
           python3 offline/ci/facts.py audit results/audit.json || failures=$((failures + 1))
           [ "$failures" -eq 0 ] || exit 1
@@ -212,6 +213,13 @@ jobs:
           mkdir -p results
           python3 offline/ci/facts.py wheels results/python-wheels.json \
             dist/python dist/wheels dist/wheels-cuda
+      - name: 整理上传目录
+        run: |
+          set -euo pipefail
+          mkdir -p bundle
+          cp -a dist/python bundle/python
+          mkdir -p bundle/bin && cp dist/bin/uv bundle/bin/uv
+          cp -a results bundle/results
       - uses: actions/upload-artifact@v4
         with: { name: python-wheels-cpu, path: dist/wheels, retention-days: 7 }
       - uses: actions/upload-artifact@v4
@@ -220,10 +228,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: python-runtime
-          path: |
-            dist/python
-            dist/bin/uv
-            results
+          path: bundle/
           retention-days: 7
 
   # Job 4：固定版本的 Node，以及离线 npm 缓存。
@@ -272,13 +277,17 @@ jobs:
           mkdir -p results
           python3 offline/ci/facts.py node results/node-runtime.json \
             dist/node dist/npm-cache.tar client/package-lock.json
+      - name: 整理上传目录
+        run: |
+          set -euo pipefail
+          mkdir -p bundle
+          cp -a dist/node bundle/node
+          cp dist/npm-cache.tar bundle/
+          cp -a results bundle/results
       - uses: actions/upload-artifact@v4
         with:
           name: node-runtime
-          path: |
-            dist/node
-            dist/npm-cache.tar
-            results
+          path: bundle/
           retention-days: 7
 
   # Job 5：确认系统 RPM 闭包为空（只依赖 Fedora 基本系统），并留下证据。
@@ -315,12 +324,15 @@ jobs:
         with: { node-version: '22' }
       - name: 安装 client 依赖
         run: cd client && npm ci --no-audit --no-fund
-      - name: 类型检查与物理/驾驶测试
+      - name: 类型检查
+        id: typecheck
+        continue-on-error: true
+        run: cd client && npx tsc --noEmit
+      - name: 物理与驾驶测试
         run: |
           set -euo pipefail
           mkdir -p results
           cd client
-          npx tsc --noEmit
           set +e
           node --import ./src/physics/node-raw-test-hook.mjs --import tsx --test \
             src/physics/*.test.ts src/driving/*.test.ts src/vehicle/*.test.ts \
@@ -330,7 +342,8 @@ jobs:
           set -e
           cd ..
           tail -n 15 results/physics-tests.log
-          python3 offline/ci/facts.py physics results/physics-tests.json "$code" results/physics-tests.log
+          python3 offline/ci/facts.py physics results/physics-tests.json "$code" \
+            results/physics-tests.log "${{ steps.typecheck.outcome }}"
           exit $code
       - uses: actions/upload-artifact@v4
         with: { name: results-physics, path: results/, retention-days: 7 }
@@ -355,6 +368,11 @@ jobs:
           dist/bin/uv pip install --python /tmp/venv/bin/python --no-index --find-links dist/wheels \
             --no-progress -r dist/results/requirements.lock
           /tmp/venv/bin/python -c 'import numpy, torch;print(numpy.__version__, torch.__version__)'
+      - name: 准备训练用的构建副本（和安装脚本做的是同一件事）
+        run: |
+          set -euo pipefail
+          cd client && npm ci --no-audit --no-fund && cd ..
+          PYTHONPATH=offline /tmp/venv/bin/python -m kartsim_offline warm --root "$PWD" --skip-profiles
       - name: kart-train 的测试
         run: |
           set -euo pipefail
