@@ -368,7 +368,9 @@ jobs:
           set -euo pipefail
           mkdir -p dist/python
           tar -xf dist/python.tar -C dist/python
-          chmod -R u+rwX dist/python/bin dist/uv
+          # tar keeps the modes; uv comes as a plain file and loses +x in transit.
+          chmod 755 dist/uv
+          chmod -R u+rwX dist/python/bin
           # --seed puts pip in the venv: upstream's worker tests import pip._vendor.
           dist/uv venv --seed --python "$PWD/dist/python/bin/python3" /tmp/venv
           dist/uv pip install --python /tmp/venv/bin/python --no-index --find-links dist/wheels \
@@ -430,7 +432,8 @@ jobs:
           mkdir -p artifacts/node/node artifacts/python/python
           tar -xf artifacts/node/node.tar -C artifacts/node/node
           tar -xf artifacts/python/python.tar -C artifacts/python/python
-          chmod -R u+rwX artifacts/python/bin artifacts/python/python/bin artifacts/node/node/bin
+          chmod 755 artifacts/python/uv
+          chmod -R u+rwX artifacts/python/python/bin artifacts/node/node/bin
           args=(
             --dest out
             --version "${{ needs.meta.outputs.version }}"
