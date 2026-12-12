@@ -44,3 +44,6 @@ client/build/
 /offline/checksums/*.sha256
 /benchmark-*/
 /release-*/
+
+# 本地临时虚拟环境（验证用，不进仓库）
+/.tmpvenv/

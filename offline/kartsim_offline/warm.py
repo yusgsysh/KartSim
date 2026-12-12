@@ -43,7 +43,12 @@ def _import_trainer(layout: Layout):
 
 
 def sync_sources(layout: Layout, say=print) -> bool:
-    """Make webclone/KartSim-src/client the current copy of client/."""
+    """Make webclone/KartSim-src/client the current copy of client/, with the project's patches.
+
+    The bench sources (kartenv.ts and friends) expect the changes kept in
+    webclone/upstream/*.patch — starting an obstacle phase, static track layers,
+    and so on. setup_env.py applies them the same way.
+    """
     webclone = str(layout.webclone)
     if webclone not in sys.path:
         sys.path.insert(0, webclone)
@@ -55,10 +60,33 @@ def sync_sources(layout: Layout, say=print) -> bool:
         return False
     if upstream_src.present(layout.upstream, source):
         say("[好] 游戏前端源码的构建副本是最新的")
-        return False
-    mark, written, removed = upstream_src.sync(source, layout.upstream)
-    say(f"[做] 已从 client/ 同步到 webclone/KartSim-src（{written} 个文件有变化，{removed} 个删除，版本 {mark[:7]}）")
-    return True
+        changed = False
+    else:
+        mark, written, removed = upstream_src.sync(source, layout.upstream)
+        say(f"[做] 已从 client/ 同步到 webclone/KartSim-src（{written} 个文件有变化，{removed} 个删除，版本 {mark[:7]}）")
+        changed = True
+    apply_patches(layout, upstream_src, say)
+    return changed
+
+
+def apply_patches(layout: Layout, upstream_src, say=print) -> None:
+    """Apply every webclone/upstream/*.patch; a patch that no longer fits is fatal.
+
+    A build copy without them bundles a trainer whose imports do not resolve
+    (the bench sources call the functions the patches add), so this must not be
+    skipped or silently tolerated.
+    """
+    for patch in sorted((layout.webclone / "upstream").glob("*.patch")):
+        state = upstream_src.apply_patch(layout.upstream, patch.read_text("utf-8"))
+        if state == "done":
+            say(f"[做] 已打上改动 {patch.name}")
+        elif state == "applied":
+            say(f"[好] 改动 {patch.name} 已存在")
+        else:
+            raise util.Problem(
+                f"改动 {patch.name} 打不上（{state}）：客户端源码已经不是它期待的样子。\n"
+                "这通常意味着仓库里的 client/ 变了；需要把 webclone/upstream/ 里对应的补丁更新到新代码上。"
+            )
 
 
 def place(layout: Layout, client: Path, say=print) -> None:
@@ -76,6 +104,25 @@ def place(layout: Layout, client: Path, say=print) -> None:
         shutil.copyfile(source, target)
 
 
+def link_modules(layout: Layout, client: Path, say=print) -> None:
+    """Give the build copy the npm packages that were installed in client/.
+
+    Upstream's setup_env runs `npm ci` inside the build copy itself. The package
+    installs them once in client/ (the source) and links them here, so there is
+    one copy and one offline cache to verify. Node resolves through the symlink
+    exactly as it would through a real folder.
+    """
+    target = client / "node_modules"
+    source = layout.client / "node_modules"
+    if target.exists() or target.is_symlink():
+        return
+    if not source.is_dir():
+        raise util.Problem("client/node_modules 还没装：请先运行 ./scripts/install-offline.sh（或 npm ci）")
+    relative = Path(*([".."] * 4)) / "client" / "node_modules"
+    target.symlink_to(relative, target_is_directory=True)
+    say(f"[做] {target.relative_to(layout.root)} → {relative}")
+
+
 def bundle(layout: Layout, say=print) -> None:
     """Copy the bench sources into the build copy and bundle the entries with esbuild."""
     train = _import_trainer(layout)
@@ -83,6 +130,7 @@ def bundle(layout: Layout, say=print) -> None:
     if not client.is_dir():
         raise util.Problem(f"构建副本不存在：{client}")
     place(layout, client, say)
+    link_modules(layout, client, say)
     for name in train.SOURCES:
         source, target = train.BENCH / name, client / name
         if not target.exists() or source.read_bytes() != target.read_bytes():

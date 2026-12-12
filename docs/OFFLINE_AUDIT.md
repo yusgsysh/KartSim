@@ -50,7 +50,24 @@
 5. 主进程用 torch 做 PPO 更新，把 `config.json`、`progress.csv`、`log.txt`、
    `best.pt` / `last.pt` / `farthest.pt` 写进 `runs/<name>/`。
 
-### 1.2 两套引擎
+### 1.2 构建副本与 6 个补丁（打包时最容易漏的一步）
+
+训练不直接用 `client/`，而是用 `webclone/KartSim-src/client`：`client/` 的**构建副本**。
+
+- 副本由 `webclone/upstream_src.py:sync()` 生成（逐文件指纹，只写变化的文件）；
+- 生成后必须把 `webclone/upstream/*.patch`（6 个）打上去：`start-obstacle-phase`、
+  `static-track-layers`、`obstacle-radius`、`ready-speed-icon`、
+  `render-record-fallback`、`kartsim-b506105`；
+- `webclone/bench/kartenv.ts` 会 `import { START_OBSTACLE_PHASE_MS } from
+  "./src/timeattack/lifecycle"` —— 这个导出是补丁加进去的。**不打补丁，esbuild 直接报
+  `No matching export`，`env-server.mjs` 打不出来，训练一步都跑不了。**
+- 另外三个文件必须放在副本根目录（`setup_env.py:PLACED`）：`esbuild-bench.mjs`、
+  `practiceV1-param.xml`（模拟器启动参数，argv[1]）、`result_r01.ksv`（只有导出幽灵用）。
+
+本包的 `offline/kartsim_offline/warm.py` 复刻了这三件事（同步、打补丁、放文件），
+并在 `install-offline.sh` 里执行。补丁打不上时直接报错，不静默继续。
+
+### 1.3 两套引擎
 
 | | JS 引擎 | C++ 引擎 |
 |---|---|---|
