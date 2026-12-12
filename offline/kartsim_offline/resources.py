@@ -113,7 +113,16 @@ def link(layout: Layout, directory: Path, copy: bool = False) -> dict:
     elif site.exists():
         raise util.Problem(f"{site} 已存在且不是链接；请先移走它。")
     site.parent.mkdir(parents=True, exist_ok=True)
-    site.symlink_to(Path("../../../assets"), target_is_directory=True)
+    # Relative to the folder that holds the link (kart-train/webclone), so
+    # ../../assets is <package>/assets. One ".." too many lands outside the
+    # package and every later step fails with a missing resources index.
+    site.symlink_to(Path("../../assets"), target_is_directory=True)
+    check = site / "__p3553" / "resources"
+    if not check.is_file():
+        raise util.Problem(
+            f"链接建好了，但 {check} 读不到（指向 {site.resolve() if site.exists() else '不存在的目录'}）。\n"
+            "请确认 assets/__p3553/resources 还在包里。"
+        )
     return {"mode": mode, "packs": str(destination), "source": str(directory), "site": str(site)}
 
 

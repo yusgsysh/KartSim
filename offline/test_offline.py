@@ -145,6 +145,27 @@ class ResourcesTest(unittest.TestCase):
                 resources.find_packs(empty)
 
 
+class SiteLinkTest(unittest.TestCase):
+    def test_the_site_link_resolves_into_the_package(self):
+        """kart-train/webclone/site -> ../../assets, checked by reading an index through it."""
+        import shutil
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "assets" / "__p3553").mkdir(parents=True)
+            (root / "assets" / "__p3553" / "resources").write_text("{}", "utf-8")
+            (root / "assets" / "__p3553" / "archive-index").write_text("x", "utf-8")
+            packs = root / "elsewhere" / "p3553"
+            packs.mkdir(parents=True)
+            (packs / "a.rho5").write_bytes(b"x")
+            layout = Layout(root)
+            (layout.webclone).mkdir(parents=True)
+            info = resources.link(layout, packs)
+            self.assertEqual(info["mode"], "symlink")
+            self.assertTrue((layout.site / "__p3553" / "resources").is_file(),
+                            "webclone/site must resolve to <package>/assets")
+            self.assertTrue((layout.asset_packs / "a.rho5").is_file())
+
+
 class VerifyTest(unittest.TestCase):
     def test_parse_sums_rejects_garbage(self):
         with tempfile.TemporaryDirectory() as folder:
