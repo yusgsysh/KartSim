@@ -547,6 +547,12 @@ jobs:
           set -euo pipefail
           cp out/*.json results/ 2>/dev/null || true
           if [ -f out/BENCHMARK-REPORT.md ]; then cp out/BENCHMARK-REPORT.md results/; fi
+          cp -r out/step-logs results/step-logs 2>/dev/null || true
+          for log in results/step-logs/*.log; do
+            [ -f "$log" ] || continue
+            echo "----- $(basename "$log") -----"
+            tail -n 25 "$log"
+          done
           python3 -c "import json;d=json.load(open('results/offline-test.json'));print('失败', d['failed'], '/ 步骤', len(d['steps']))"
       - uses: actions/upload-artifact@v4
         with: { name: results-offline, path: results/, retention-days: 7 }

@@ -237,7 +237,11 @@ kart_install_npm() {
 
 kart_warm() {
   kart_note "构建 JS 模拟服务器（esbuild 打包，不需要游戏资源）"
-  kart_tool_venv warm --root "$KART_ROOT" --skip-profiles || kart_die "构建 JS 模拟服务器失败。"
+  # --skip-profiles would leave kart-profiles.json for the first training to
+  # build; generating it now (when the game containers are already imported)
+  # means the first run and the parity check have it from the start. Without
+  # resources warm only warns and carries on.
+  kart_tool_venv warm --root "$KART_ROOT" || kart_die "构建 JS 模拟服务器失败。"
 }
 
 kart_write_state() {

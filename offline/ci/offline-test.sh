@@ -35,6 +35,10 @@ export PATH="$PACKAGE/offline/node/bin:$PATH"
 
 mkdir -p "$(dirname "$OUT")"
 STEPS="$(mktemp)"
+# Full logs of every step: the JSON only keeps a summary, and a failing step is
+# exactly when the whole output matters.
+STEP_LOGS="$(dirname "$OUT")/step-logs"
+mkdir -p "$STEP_LOGS"
 
 record() { # name status detail
   printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" >> "$STEPS"
@@ -49,9 +53,14 @@ run_step() { # name command...
   log="$(mktemp)"
   echo "===== $name: $*" >&2
   if "$@" >"$log" 2>&1; then
+    cp "$log" "$STEP_LOGS/$name.log" 2>/dev/null || true
     record "$name" pass "$(detail_of "$log")"
     return 0
   fi
+  cp "$log" "$STEP_LOGS/$name.log" 2>/dev/null || true
+  echo "----- $name 输出（最后 60 行）-----" >&2
+  tail -n 60 "$log" >&2
+  echo "----- $name 结束 -----" >&2
   record "$name" fail "$(detail_of "$log" 5)"
   return 1
 }
@@ -119,14 +128,23 @@ fi
 if [ "$HAVE_RESOURCES" = "1" ]; then
   # 6. the one thing upstream never ran on x86_64: are the two engines bit-identical?
   parity_log="$(mktemp)"
-  if kart-train/.venv/bin/python kart-native/tests/run-parity.py \
+  kart-train/.venv/bin/python kart-native/tests/run-parity.py \
       --client kart-train/webclone/KartSim-src/client \
       --maps village_R01 \
       --binary "$PACKAGE/bin/kart-native-env" \
-      --decisions 1500 --races 6 > "$parity_log" 2>&1; then
-    record native-parity pass "$(detail_of "$parity_log" 2)"
+      --decisions 1500 --races 6 > "$parity_log" 2>&1
+  parity_code=$?
+  cp "$parity_log" "$STEP_LOGS/native-parity.log" 2>/dev/null || true
+  summary="$(grep -o 'SUMMARY.*' "$parity_log" | tail -n 1)"
+  if [ $parity_code -ne 0 ]; then
+    record native-parity fail "退出码 $parity_code；${summary:-没有输出}"
+    tail -n 40 "$parity_log" >&2
+  elif grep -qE 'identical=[1-9]' <<< "$summary" && grep -q 'different=0' <<< "$summary"; then
+    record native-parity pass "$summary"
   else
-    record native-parity fail "$(detail_of "$parity_log" 6)"
+    # Exit code 0 with identical=0 means every map was skipped: nothing was proven.
+    record native-parity fail "没有真正比较任何地图：${summary:-没有 SUMMARY 行}"
+    tail -n 40 "$parity_log" >&2
   fi
 
   # 7. a real PPO run, from the package's own scripts
