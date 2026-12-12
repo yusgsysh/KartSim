@@ -1,61 +1,82 @@
-# 离线能力报告
+# 离线能力报告（v1.0.1）
 
-> **这份文件在发布流水线里会被覆盖。** `v*` 标签触发的
-> `.github/workflows/release-offline.yml` 用各 Job 的真实结果
-> （`native.json`、`python-wheels.json`、`node-runtime.json`、`offline-test.json`、
-> `benchmark.json` …）重新生成它，生成逻辑在
-> `offline/kartsim_offline/report.py`，每个格子对应一个确实运行过的步骤。
->
-> 下面这一份是**仓库内的当前状态**：流水线尚未运行过，所以除了本机能验证的
-> 项目，其余都是「未验证」。不要把这份当成已经验收的离线包。
+这份报告由 `.github/workflows/release-offline.yml` 生成，每个格子对应一个真实运行的 Job；
+没有测到的项写「未验证」，不会写成「是」。生成时间与运行编号见 `manifests/build-info.json`。
 
-## 1. 离线能力总表（仓库内状态）
+> 本文件是 **v1.0.1 发布那次运行的产物**（[Release](https://github.com/yusgsysh/KartSim/releases/tag/v1.0.1)），下一次 `v*` 标签构建会覆盖它。
+
+## 1. 离线能力总表
 
 | 组件 | 是否已打包 | 是否离线安装 | 是否离线运行 | 说明 |
 |---|---|---|---|---|
-| Python Runtime | 未验证 | 未验证 | 未验证 | 发布包内为 python-build-standalone 3.11，由 `python-wheels` Job 下载 |
-| Python Wheels | 未验证 | 未验证 | 未验证 | cp311；numpy + torch 及其传递依赖 |
-| PyTorch | 未验证 | 未验证 | 未验证 | CPU 与 cu128 两套 wheelhouse，分开打包 |
-| CUDA Runtime | 未验证 | 未验证 | 未验证 | 在 torch 的 `nvidia-*` wheel 里，不含 CUDA Toolkit |
-| NVIDIA Driver | 用户提供 | 否 | 是 | 本机实测 RTX 2060 / 驱动 620.85.02 / CC 7.5 |
-| Node.js | 未验证 | 未验证 | 未验证 | 官方 linux-x64 22.x；不使用 Bun |
-| C++ Native | **是**（本机编译） | 未验证 | **是**（本机编译并运行） | `kart-native-env` 325 KiB，见 §3 |
-| 系统动态库 | 否（Fedora 自带） | 不适用 | **是**（本机 ldd 通过） | 只依赖 glibc / libstdc++ / libgcc / libm |
-| 游戏资源 | 否 | 不适用 | 未验证 | 版权原因不进包，玩家导入后由脚本校验 1930 个 sha256 |
-| PPO | **是**（源码） | 未验证 | 未验证 | 上游自研 PPO；没有 Gymnasium |
-| TensorBoard | 不适用 | 不适用 | 不适用 | 上游没有 TensorBoard 集成，日志是 progress.csv / log.txt |
+| Python Runtime | 是 | 是 | 是 | python-build-standalone 3.11.18 |
+| Python Wheels | 是（11 个） | 是 | 是 | numpy + torch 及其传递依赖；无 Gymnasium、无 TensorBoard（上游没有这两种集成） |
+| PyTorch | 是（2.15.0+cpu） | 是 | 是 | 实际版本 2.15.0+cpu |
+| CUDA Runtime（wheel 内） | 是（单独分卷资产） | 未验证（断网验收用的是 CPU wheel） | 未验证（构建机没有 NVIDIA 显卡） | cu128 wheel 随 torch 的 pip wheel 提供，没有单独的 CUDA Toolkit；因为超过 GitHub 单文件上限，作为分卷资产单独发布 |
+| NVIDIA Driver | 否 | 否 | 是 | 由用户机器提供；cu128 需要 570.26 以上、CC 7.5 以上（RTX 2060 满足） |
+| Node.js | 是（v22.24.0） | 是 | 是 | 训练时每个模拟进程是一个 node 进程；没有使用 Bun |
+| C++ Native | 是 | 是 | 是 | kart-native-env；上游没有在 x86_64 上运行过，本包在 CI 中补做了逐拍对比（通过） |
+| 系统动态库 | 否 | 不适用（Fedora 自带，无需安装） | 是 | 只依赖 glibc/libstdc++/libgcc/libm，Fedora 自带；未打包系统核心库 |
+| 游戏资源（p3553 容器） | 否 | 不适用 | 是（玩家导入后） | 只随包发布 __p3553 索引；容器由玩家从自己的 KartSim 检出导入，脚本校验 1930 个 sha256 |
+| PPO | 是 | 是 | 是 | 上游自带 PPO（不是 Gymnasium）；TensorBoard 未实现，日志为 progress.csv + log.txt |
+| TensorBoard | 否 | 不适用 | 不适用 | 上游没有 TensorBoard 集成；不打包未使用的依赖 |
 
-## 2. 本机已经验证的事实
+## 2. 断网验证
 
-环境：Fedora 45 x86_64 · g++ 16.2.1 · glibc 2.44 · Node 24.22.3 · 无 numpy/torch
+断网方式：`docker --network none (no interface in the container)`。容器内运行，命令与 `docs/INSTALL.md` 的步骤一致。
 
-| 项目 | 命令 | 结果 |
+| 步骤 | 结果 | 说明 |
 |---|---|---|
-| C++ 引擎编译 | `CXX=g++ sh kart-native/build.sh` | 成功，`build/kart-native-env` 325,352 字节 |
-| ELF 架构 | `objdump -p` | x86-64，动态链接，最高 `GLIBC_2.38` / `GLIBCXX_3.4.29` |
-| 动态库 | `ldd` | libstdc++、libm、libgcc_s、libc，全部由系统提供，无缺失 |
-| 数学一致性 | `node tests/mathcheck.mjs 400000 \| ./build/mathcheck` | 13 个函数各约 40 万组输入，**0 处不同** |
-| 参数表 | `python -m kartsim_offline config --print` | ppo.yaml 逐项翻译成 train.py 的 33 个参数 |
-| 启动器测试 | `python3 webclone/run_tests.py --only webclone` | 35 个测试中 34 个通过；唯一失败项需要 numpy（本机没装），CI 会安装 |
-| NVIDIA | `nvidia-smi --query-gpu=name,driver_version,compute_cap` | RTX 2060 · 620.85.02 · 7.5（满足 cu128 的 ≥570.26 / ≥7.5） |
+| verify-package | pass |  包完整：12687 个文件、wheel 与清单全部一致。   [好] 包完整（版本 1.0.1）  |
+| import-resources | pass |    [好] 资源就位。接下来：./scripts/install-offline.sh   资源目录：/pkg/kartsim-train-fedora-x86_64-v1.0.1/assets/p3553  →  /resources/p3553  |
+| install-offline | pass |   下一步：     ./scripts/doctor.sh                      # 再确认一遍     ./scripts/train.sh --config configs/ppo.yaml  |
+| node-runtime | pass | v22.24.0 10.9.9  |
+| python-venv | pass | 3.11.18 numpy 2.4.6 torch 2.15.0+cpu  |
+| torch-import | pass | cuda None available False  |
+| native-binary | pass | usage printed, exit 2, loader resolved every library |
+| native-libraries | pass | ldd: no missing library |
+| env-server-bundle | pass | env-server.mjs built by the installer |
+| doctor | pass | no install blocker |
+| native-parity | pass | SUMMARY identical=1 different=0 skipped=0 work=/tmp/kart-parity-_5368aym |
+| train-smoke | pass | RESULT shortcutEntries=none RESULT weakSections=53:0.76,45:0.68,35:0.55,39:0.45,6:0.39 weakStarts=0 RESULT shortcutEntries=none  |
+| checkpoint-load | pass | keys ['args', 'heads', 'optim', 'policy', 'state'] steps 1016064  |
+| evaluate | pass | RESULT map=village_R01 laps=2 deterministic: outcome=stuck time=67.68 s progress=3486 m boosters=5 mini_boosts=0 exceeds=8 drifting=2% collisions=13 end_nitro=0 end_gauge=0.000 last_charge_remaining_m=3642.000 last_use_remaining_m=3649.049 final_500_s=na boost_pct=18.6 dual_pct=12.2 wall_kmh=1004 slow_s=4.93 path_ratio=1.0581 start_s=3.90 start_boost=1 drifts=4 drift_s=0.352 full_s=0.00 cut_s=0.00 top_kmh=287 avg_kmh=196.2 |
+| benchmark | pass | "fps": 10214.0    [好] 报告：/tmp/bench/BENCHMARK-REPORT.md  |
 
-## 3. 还没有验证的（流水线会补）
+## 3. 实测数字
 
-| 项目 | 为什么现在没有 | 由哪个 Job 补 |
-|---|---|---|
-| 离线装 Python 环境 | 需要先下载 cp311 wheel（数百 MB 到数 GB），按任务要求不在本机下载 | `python-wheels`、`offline-test` |
-| 离线装 npm 依赖 | 同上 | `node-runtime`、`offline-test` |
-| 训练 / 续训 / 评测 | 需要 torch 与 3.5 GiB 游戏资源 | `offline-test` |
-| C++ 与 JS 逐拍一致（x86_64） | 需要游戏资源与 Node 打包 | `offline-test`（`run-parity.py`） |
-| CUDA 真机训练 | CI runner 没有 GPU | 只能由目标机器自测；报告会写「构建机没有 NVIDIA 显卡」 |
-| Benchmark 数字 | 需要真实训练 | `offline-test`（`benchmark.sh`） |
+- **包大小**：405.4 MiB
+- **SHA-256**：2127d0dc68c1eeeb9835c704ed919d4922fe8ceae7f4df23048ce361547d094c
+- **Python**：3.11.18
+- **torch**：2.15.0+cpu
+- **numpy**：2.4.6
+- **Node.js**：v22.24.0
+- **C++ 编译器**：g++ (GCC) 15.2.1 20260123 (Red Hat 15.2.1-7)
+- **glibc 要求**：2.38
 
-## 4. 已明确的缺口（不会随着流水线消失）
+### Benchmark（真实测量值）
 
-- **游戏资源不在包内**：版权属于原权利人。`scripts/import-resources.sh` 负责导入与
-  校验；没有资源时训练会停下并说明原因。
-- **NVIDIA 驱动不在包内**：由用户机器提供，安装器不会升级它。
-- **TensorBoard 不支持**：上游没有这个集成，本包不打包未使用的依赖。
-- **多机训练不在离线包里**：上游的 farm/worker 链路可以本机跑，但跨机器需要网络；
-  本包只覆盖单机。
-- **面板 UI 不在离线训练路径**：训练是纯命令行；浏览器面板属于上游的本地功能。
+| 引擎 | 设备 | 决策/秒 | 决策间隔 | 备注 |
+|---|---|---|---|---|
+| js | cpu | 10214.0 | 32.0 ms | 21 轮 |
+
+## 4. 测试证据
+
+- **物理测试**：ok（files_run=24; files_skipped=157; skipped=[{'file': 'tests/active-race-coordinator.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/app-frame-loop-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/app-race-cleanup-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/app-race-configuration-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/app-ready-flow-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/application-construction.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/boot-support.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/brave-compat.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/canvas-context-diagnostics.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/collision-geometry.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/drift-effect.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/engine-diagnostics.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/event-collision-latch.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/first-rider-assets.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/first-rider-dialog.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/flying-pet-media.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/flying-pet-model.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/flying-pet-presentation.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/flying-pet-state.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/flying-pet-textures.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/frame-clock.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/garage-selection-view.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/ghost-equipment.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/ghost-menu-panel.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/ghost-record-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/ghost-store-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/ghost-visual-helpers.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/giant-appearance.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/giant-kart-effect.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/giant-race-effects.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/giant-warning.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/hud-overlay.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/input-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/interface-audio.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/kart-audio-runtime.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/kart-presentation-view.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/kart-runtime-state.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/kart-tanks.test.mjs', 'reason': '需要 p3553 游戏资源容器'}, {'file': 'tests/ksv-codec-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/ksv-compression.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/lens-flare.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/load-character-asset.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/load-track-map.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/load-vehicle-asset.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/load-vehicle-runtime.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/local-directory-source.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/local-race-construction.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/local-race-controller.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/local-race-runtime-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/localized-png-pack.test.mjs', 'reason': '需要 p3553 游戏资源容器'}, {'file': 'tests/lte-dodge.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/motion-blur-effect.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/moving-track-event.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/mq-tachometer-renderer.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/multiplayer-race-loader.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/normal-coordinator.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/normal-race-coordinator.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/pause-menu-assets.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/pause-menu-view.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/performance-counter.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/race-asset-builder.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/race-bgm-resources.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/race-camera-coordinator.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/race-character-loading.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/race-display-state.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/race-start-slots.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/rain-audio-cue.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/rain-screen-effect.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/ready-camera.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/remote-vehicle-motion.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/roadblock-result-presentation.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/route-surface-listener.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/route-tag.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/slipstream-effects.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/snow-screen-effect.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/sw-routing.test.mjs', 'reason': '需要 p3553 游戏资源容器'}, {'file': 'tests/tail-lamp-effect.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-actions-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-automatic-reset-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-checkpoint-reset-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-driving-loop-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-ghost-capture-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-lifecycle-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-race-hud-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-reset-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-stage-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-stage-render-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-stage-update-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/timeattack-start-grid-parity.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/touch-driving-controls.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/touch-layout-editor.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/track-admission-ledger.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/track-event-effect-pool.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/track-event-owner.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/track-object-admission.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/track-surround-audio.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/v1-tachometer-presentation.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/vehicle-preview-renderer.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/warp-next-controller.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'tests/xgen-tachometer-presentation.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/physics/catalog.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/physics/item-race-tuning.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/physics/release-data-builder.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/physics/speed-lookup.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/automatic-reset.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/booster-state.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/collision-events.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/collision-gauges.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/construct-vehicle.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/contact-preparation.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/continuous-motion.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/debug-state.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/drift-gauge.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/frame-pipeline.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/frame-update.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/initial-state.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/item-effects.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/item-mode.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/motion-state.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/orientation-integration.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/orientation-math.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/physics-parameters.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/presentation-view.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/rail-capture.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/rail-dynamics.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/rail-frame.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/rail-transitions.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/reset-runtime.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/road-consumers.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/slip-alignment.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/special-road.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/steering-tires.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/surface-forces.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/tachometer.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/team-gauge.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/track-collision.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/vehicle-commands.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/visual-scale.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/wheel-probe.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/driving/wheel-recovery.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/animation-actions.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/animation-selectors.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/charger-effect.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/coating-owner.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/head-band-state.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/kart-booster-effects.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/motion-sequencer.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/road-dust-effect.test.ts', 'reason': '需要 p3553 游戏资源容器'}, {'file': 'src/vehicle/tether-motion.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/track-coin-owner.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/track-coin-source.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/track-coin.test.ts', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/vehicle/track-item-game-admission.test.ts', 'reason': '需要 p3553 游戏资源容器'}, {'file': 'src/world/moving-track-surface.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/world/obstacle-surface.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/world/static-track-surface.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}, {'file': 'src/world/world.test.mjs', 'reason': '需要未公开的 recovered/（原版反编译代码）'}]; tests=93; passed=93; failed=0; typecheck=pass; note=只运行不依赖 recovered/ 与 p3553 容器的测试文件；其余跳过并注明原因）
+- **训练测试**：ok（groups=webclone:pass rl:pass live:pass farm:pass race-viewer:pass race:pass map-viewer:pass; failed_groups=0; skipped=[{'group': 'rl', 'target': 'test_panel_kart', 'reason': 'panel.karts() 读 kart-profiles.json（从游戏资源导出），没有它 grade 是 None'}, {'group': 'rl', 'target': 'test_panel_replays', 'reason': '面板把 webclone/site 的整个资源目录当静态文件服务，404 来自缺资源'}, {'group': 'bench', 'target': '（整组）', 'reason': '每个脚本都要从 p3553 归档里抽赛道（site/__p3553 + 容器）'}, {'group': 'setup-check', 'target': '（整组）', 'reason': '检查的是「这台机器装好了没有」，不是代码本身'}]; note=跳过的是需要 p3553 容器的测试，原因见 offline/ci/needs-resources.txt; finished=2026-12-12T16:02:40Z）
+
+## 5. 明确没有做到的部分
+
+- 游戏资源容器不在包内（版权原因），首次运行需要玩家导入。
+- 面板（8890 端口的浏览器界面）不在离线训练路径里；训练是纯命令行。
+
+## 6. 复现方式
+
+```bash
+./scripts/verify-package.sh
+./scripts/import-resources.sh --mirror /path/to/KartSim/mirror
+./scripts/install-offline.sh
+./scripts/doctor.sh
+./scripts/train.sh --config configs/ppo.yaml
+```
+
