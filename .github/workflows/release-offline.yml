@@ -1,0 +1,627 @@
+# 构建并发布「KartSim AI 训练环境」离线包（Fedora x86_64）。
+#
+# 触发：
+#   - 推 v* 标签：完整构建 → 断网验收 → 发布 Release
+#   - Pull Request：只构建和测试，绝不发布
+#   - 手动：Actions → Offline training package → Run workflow
+#
+# 所有结果（native.json、python-wheels.json、offline-test.json …）都由 Job 真实产出，
+# docs/OFFLINE-REPORT.md 由它们生成，不手写。
+name: Offline training package
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'client/**'
+      - 'kart-native/**'
+      - 'kart-train/**'
+      - 'offline/**'
+      - 'scripts/**'
+      - 'configs/**'
+      - 'docs/**'
+      - '.github/workflows/release-offline.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 版本号（留空则用 0.0.0+提交号）
+        type: string
+        default: ''
+      publish:
+        description: 发布到 GitHub Release
+        type: boolean
+        default: false
+      cuda:
+        description: 同时构建 cu128 的 CUDA wheelhouse（约 3.3 GiB，会拆成多个 Release 资产）
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: offline-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FEDORA_IMAGE: fedora:42
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      publish: ${{ steps.version.outputs.publish }}
+      cuda: ${{ steps.version.outputs.cuda }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - id: version
+        run: |
+          set -euo pipefail
+          version="${{ inputs.version }}"
+          if [ -z "$version" ] && [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          if [ -z "$version" ]; then
+            version="0.0.0+$(git rev-parse --short=8 HEAD)"
+          fi
+          publish=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then publish=true; fi
+          if [ "${{ inputs.publish }}" = "true" ]; then publish=true; fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then publish=false; fi
+          cuda="${{ inputs.cuda }}"
+          if [ -z "$cuda" ]; then
+            cuda="false"
+            if [ "${{ github.event_name }}" != "pull_request" ]; then cuda="true"; fi
+          fi
+          printf 'version=%s\npublish=%s\ncuda=%s\n' "$version" "$publish" "$cuda" >> "$GITHUB_OUTPUT"
+          echo "版本 $version · 发布 $publish · CUDA $cuda"
+
+  # Job 1：依赖清单、锁文件、版权边界、敏感信息、脚本与配置。
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: meta
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: 检查
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          failures=0
+          fail() { echo "::error::$1"; failures=$((failures + 1)); }
+
+          if git grep -nIE '(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----)' \
+               -- ':!docs/**' ':!offline/ci/**' > /tmp/secrets.txt 2>/dev/null; then
+            cat /tmp/secrets.txt
+            fail "疑似凭据出现在仓库里"
+          else
+            echo "[好] 没有发现凭据样式的字符串"
+          fi
+
+          for script in scripts/*.sh offline/ci/*.sh; do bash -n "$script" || fail "$script 语法错误"; done
+          python3 -m compileall -q offline/kartsim_offline offline/ci || fail "Python 无法编译"
+
+          python3 offline/ci/facts.py audit results/audit.json || failures=$((failures + 1))
+          [ "$failures" -eq 0 ] || exit 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-audit
+          path: results/
+          retention-days: 7
+
+  # Job 2：在目标 Fedora 里编译 C++ 引擎，检查 ELF/动态库，跑与 Node 的数学对比。
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: meta
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - name: 预热镜像
+        run: docker pull "$FEDORA_IMAGE"
+      - name: 编译并检查（容器内）
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/w" -w /w "$FEDORA_IMAGE" \
+            bash /w/offline/ci/native-check.sh --out /w/native.json
+      - name: 取出产物
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u):$(id -g)" kart-native/build native.json
+          mkdir -p results dist
+          cp native.json results/native.json
+          cp kart-native/build/kart-native-env dist/kart-native-env
+          chmod 755 dist/kart-native-env
+          python3 -c "import json;d=json.load(open('native.json'));print('glibc', d['glibc_required'], 'ldd', d['ldd_ok'], 'math', d['mathcheck']['different'])"
+      - uses: actions/upload-artifact@v4
+        with: { name: native-bin, path: dist/kart-native-env, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with: { name: results-native, path: results/, retention-days: 7 }
+
+  # Job 3：下载全部 Python wheel（CPU 与 cu128），生成锁文件，并验证纯离线安装。
+  python-wheels:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: meta
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: uv
+        run: |
+          set -euo pipefail
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: 包内 Python（python-build-standalone）
+        run: |
+          set -euo pipefail
+          mkdir -p dist/python dist/bin
+          url=$(python3 offline/ci/facts.py pbs 3.11)
+          echo "python-build-standalone: $url"
+          curl -sSL "$url" -o pbs.tar.gz
+          tar -xzf pbs.tar.gz -C dist/python --strip-components=1
+          dist/python/bin/python3 -c 'import sys;print(sys.version)'
+          cp "$(command -v uv)" dist/bin/uv
+          chmod 755 dist/bin/uv
+      - name: 下载 wheel
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/dl
+          /tmp/dl/bin/pip install --quiet --upgrade pip
+          mkdir -p dist/wheels dist/wheels-cuda
+          echo "== CPU =="
+          /tmp/dl/bin/pip download -d dist/wheels --only-binary=:all: -r offline/requirements.in \
+            --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+          if [ "${{ needs.meta.outputs.cuda }}" = "true" ]; then
+            echo "== CUDA 12.8 =="
+            /tmp/dl/bin/pip download -d dist/wheels-cuda --only-binary=:all: -r offline/requirements.in \
+              --index-url https://download.pytorch.org/whl/cu128 --extra-index-url https://pypi.org/simple
+          fi
+          du -sh dist/wheels dist/wheels-cuda || true
+      - name: 生成锁文件（并在干净环境里验证离线可装）
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          lock_for() {
+            local dir="$1" out="$2"
+            rm -rf /tmp/lockvenv /tmp/verifyvenv
+            uv venv --python "$PWD/dist/python/bin/python3" /tmp/lockvenv
+            uv pip install --python /tmp/lockvenv/bin/python --no-index --find-links "$dir" \
+              --no-progress -r offline/requirements.in
+            uv pip freeze --python /tmp/lockvenv/bin/python > "$out"
+            cat "$out"
+            uv venv --python "$PWD/dist/python/bin/python3" /tmp/verifyvenv
+            uv pip install --python /tmp/verifyvenv/bin/python --no-index --find-links "$dir" \
+              --no-progress -r "$out"
+            /tmp/verifyvenv/bin/python -c 'import numpy, torch; print("offline install ok", numpy.__version__, torch.__version__)'
+          }
+          lock_for dist/wheels results/requirements.lock
+          if [ -d dist/wheels-cuda ] && [ -n "$(ls -A dist/wheels-cuda 2>/dev/null)" ]; then
+            lock_for dist/wheels-cuda results/requirements-cuda.lock
+          fi
+      - name: 记录版本
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 offline/ci/facts.py wheels results/python-wheels.json \
+            dist/python dist/wheels dist/wheels-cuda
+      - uses: actions/upload-artifact@v4
+        with: { name: python-wheels-cpu, path: dist/wheels, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.meta.outputs.cuda == 'true' }}
+        with: { name: python-wheels-cuda, path: dist/wheels-cuda, retention-days: 7 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-runtime
+          path: |
+            dist/python
+            dist/bin/uv
+            results
+          retention-days: 7
+
+  # Job 4：固定版本的 Node，以及离线 npm 缓存。
+  node-runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: meta
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - name: 下载 Node 22
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          base="https://nodejs.org/dist/latest-v22.x"
+          name=$(curl -sSL "$base/SHASUMS256.txt" | awk '/linux-x64\.tar\.xz$/{print $2; exit}')
+          [ -n "$name" ] || { echo "::error::读不到 Node 22 的文件名"; exit 1; }
+          curl -sSL "$base/$name" -o "$name"
+          curl -sSL "$base/SHASUMS256.txt" | grep " $name\$" | sha256sum -c -
+          mkdir -p dist/node
+          tar -xJf "$name" -C dist/node --strip-components=1
+          dist/node/bin/node --version
+          dist/node/bin/npm --version
+      - name: 生成 npm 离线缓存
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/dist/node/bin:$PATH"
+          rm -rf /tmp/npmcache
+          ( cd client && npm ci --cache /tmp/npmcache --no-audit --no-fund )
+          du -sh /tmp/npmcache
+          tar -cf dist/npm-cache.tar -C /tmp/npmcache .
+          rm -rf client/node_modules
+      - name: 用缓存离线安装一遍
+        run: |
+          set -euo pipefail
+          export PATH="$PWD/dist/node/bin:$PATH"
+          rm -rf /tmp/offline-cache && mkdir -p /tmp/offline-cache
+          tar -xf dist/npm-cache.tar -C /tmp/offline-cache
+          ( cd client && npm ci --offline --cache /tmp/offline-cache --no-audit --no-fund )
+          test -f client/node_modules/esbuild/package.json
+          echo "npm ci --offline 成功"
+          rm -rf client/node_modules
+      - name: 记录版本
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          python3 offline/ci/facts.py node results/node-runtime.json \
+            dist/node dist/npm-cache.tar client/package-lock.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: node-runtime
+          path: |
+            dist/node
+            dist/npm-cache.tar
+            results
+          retention-days: 7
+
+  # Job 5：确认系统 RPM 闭包为空（只依赖 Fedora 基本系统），并留下证据。
+  rpms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: [meta, native]
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/download-artifact@v4
+        with: { name: native-bin, path: dist }
+      - name: 在干净的 Fedora 容器里查（断网）
+        run: |
+          set -euo pipefail
+          chmod +x dist/kart-native-env
+          docker pull "$FEDORA_IMAGE"
+          mkdir -p results
+          docker run --rm --network none -v "$PWD/dist:/d:ro" -v "$PWD/offline/ci:/ci:ro" \
+            "$FEDORA_IMAGE" bash /ci/rpm-check.sh | tee /tmp/rpm.txt
+          python3 offline/ci/facts.py rpms results/rpms.json /tmp/rpm.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: results-rpms, path: results/, retention-days: 7 }
+
+  # Job 6：TypeScript 物理与驾驶测试（不需要游戏资源）。
+  physics-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: meta
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - name: 安装 client 依赖
+        run: cd client && npm ci --no-audit --no-fund
+      - name: 类型检查与物理/驾驶测试
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          cd client
+          npx tsc --noEmit
+          set +e
+          node --import ./src/physics/node-raw-test-hook.mjs --import tsx --test \
+            src/physics/*.test.ts src/driving/*.test.ts src/vehicle/*.test.ts \
+            src/world/*.test.mjs src/world/*.test.ts \
+            > ../results/physics-tests.log 2>&1
+          code=$?
+          set -e
+          cd ..
+          tail -n 15 results/physics-tests.log
+          python3 offline/ci/facts.py physics results/physics-tests.json "$code" results/physics-tests.log
+          exit $code
+      - uses: actions/upload-artifact@v4
+        with: { name: results-physics, path: results/, retention-days: 7 }
+
+  # Job 7：训练侧 Python 测试（用和包里完全相同的 wheel 装 numpy/torch）。
+  training-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [meta, python-wheels]
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - uses: actions/download-artifact@v4
+        with: { name: python-runtime, path: dist }
+      - name: 用包里的 Python 与 wheel 建环境
+        run: |
+          set -euo pipefail
+          chmod +x dist/bin/uv
+          dist/bin/uv venv --python "$PWD/dist/python/bin/python3" /tmp/venv
+          dist/bin/uv pip install --python /tmp/venv/bin/python --no-index --find-links dist/wheels \
+            --no-progress -r dist/results/requirements.lock
+          /tmp/venv/bin/python -c 'import numpy, torch;print(numpy.__version__, torch.__version__)'
+      - name: kart-train 的测试
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          status="ok"
+          groups=""
+          for group in rl farm live bench race race-viewer map-viewer setup-check; do
+            echo "== $group =="
+            if /tmp/venv/bin/python kart-train/webclone/run_tests.py --only "$group"; then
+              groups="$groups $group:pass"
+            else
+              groups="$groups $group:fail"
+              status="failed"
+            fi
+          done
+          python3 offline/ci/facts.py training results/training-tests.json "$status" "$groups"
+      - uses: actions/upload-artifact@v4
+        with: { name: results-training, path: results/, retention-days: 7 }
+
+  # Job 9：组装目录、写 manifests、加报告快照、打 ZIP。
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    needs: [meta, audit, native, python-wheels, node-runtime, rpms, physics-tests, training-tests]
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4
+        with: { name: python-runtime, path: artifacts/python }
+      - uses: actions/download-artifact@v4
+        with: { name: python-wheels-cpu, path: artifacts/wheels }
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.meta.outputs.cuda == 'true' }}
+        with: { name: python-wheels-cuda, path: artifacts/wheels-cuda }
+      - uses: actions/download-artifact@v4
+        with: { name: node-runtime, path: artifacts/node }
+      - uses: actions/download-artifact@v4
+        with: { name: native-bin, path: artifacts/native }
+      - name: 汇总 Job 结果
+        run: |
+          set -euo pipefail
+          mkdir -p results
+          for name in audit native rpms physics training; do
+            cp "artifacts/$name"/*.json results/ 2>/dev/null || true
+          done
+          ls -la results
+      - name: 组装（只出目录，报告加完再打包）
+        env:
+          KARTSIM_CXX: g++ (Fedora ${{ env.FEDORA_IMAGE }})
+          KARTSIM_BUILD_RUN: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          fedora="${FEDORA_IMAGE#fedora:}"
+          args=(
+            --dest out
+            --version "${{ needs.meta.outputs.version }}"
+            --commit "$(git rev-parse HEAD)"
+            --native artifacts/native/kart-native-env
+            --wheels-dir artifacts/wheels
+            --node-dir artifacts/node/node
+            --npm-cache artifacts/node/npm-cache.tar
+            --python-dir artifacts/python/python
+            --uv artifacts/python/bin/uv
+            --lock artifacts/python/results/requirements.lock
+            --fedora "$fedora"
+            --stage-only
+          )
+          if [ "${{ needs.meta.outputs.cuda }}" = "true" ] && [ -d artifacts/wheels-cuda ]; then
+            args+=(--cuda-wheels-dir artifacts/wheels-cuda)
+          fi
+          if [ -f artifacts/python/results/requirements-cuda.lock ]; then
+            args+=(--cuda-lock artifacts/python/results/requirements-cuda.lock)
+          fi
+          PYTHONPATH=offline python3 -m kartsim_offline build "${args[@]}"
+          cat out/*/manifests/build-info.json
+      - name: 报告快照（此时断网验收还没跑）
+        run: |
+          set -euo pipefail
+          PYTHONPATH=offline python3 -m kartsim_offline report --results results \
+            --out "out/kartsim-train-fedora-x86_64-v${{ needs.meta.outputs.version }}/docs/OFFLINE-REPORT.md"
+      - name: 打包并记录
+        run: |
+          set -euo pipefail
+          python3 offline/ci/facts.py package results/package.json out "${{ needs.meta.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-zip
+          path: |
+            out/*.zip
+            out/*.zip.sha256
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: ${{ needs.meta.outputs.cuda == 'true' }}
+        with:
+          name: cuda-wheels
+          path: artifacts/wheels-cuda
+          compression-level: 0
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: results-package
+          path: |
+            results/
+            out/*/manifests/
+          retention-days: 7
+
+  # Job 8：断网验收。ZIP 解到 --network none 的 Fedora 容器里，装、训练、评测。
+  offline-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    needs: [meta, package]
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/download-artifact@v4
+        with: { name: release-zip, path: pkg }
+      - name: 准备目标系统（只有这一步联网）
+        run: |
+          set -euo pipefail
+          docker build -t kartsim-offline-test - <<'EOF'
+          FROM fedora:42
+          RUN dnf install -y --setopt=install_weak_deps=False tar unzip python3 findutils gzip xz \
+              && dnf clean all
+          WORKDIR /work
+          EOF
+          mkdir -p pkg/extracted
+          cd pkg/extracted
+          unzip -q ../*.zip
+          ls
+      - name: 取游戏资源（拿不到就记为未验证，不伪造成功）
+        id: resources
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          git lfs install --skip-repo || true
+          timeout 1500 git lfs pull --include='mirror/p3553/**' || true
+          first="$(git ls-files 'mirror/p3553/*.rho5' | head -n 1)"
+          if [ -z "$first" ] || head -c 64 "$first" | grep -q 'git-lfs'; then
+            echo "::warning::LFS 资源没有拉下来，训练与 parity 会被记为未验证"
+            echo "have=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "have=1" >> "$GITHUB_OUTPUT"
+            du -sh mirror/p3553
+          fi
+      - name: 断网运行验收
+        run: |
+          set -euo pipefail
+          mkdir -p out results
+          resources=()
+          if [ "${{ steps.resources.outputs.have }}" = "1" ]; then
+            resources=(--resources /resources)
+          fi
+          docker run --rm --network none \
+            -v "$PWD/pkg/extracted:/pkg" \
+            -v "$PWD/mirror:/resources:ro" \
+            -v "$PWD/out:/out" \
+            -v "$PWD/offline/ci:/ci:ro" \
+            kartsim-offline-test bash /ci/offline-test.sh \
+              --package "/pkg/kartsim-train-fedora-x86_64-v${{ needs.meta.outputs.version }}" \
+              --out /out/offline-test.json \
+              --hours 0.03 "${resources[@]}"
+      - name: 汇总
+        run: |
+          set -euo pipefail
+          cp out/*.json results/ 2>/dev/null || true
+          if [ -f out/BENCHMARK-REPORT.md ]; then cp out/BENCHMARK-REPORT.md results/; fi
+          python3 -c "import json;d=json.load(open('results/offline-test.json'));print('失败', d['failed'], '/ 步骤', len(d['steps']))"
+      - uses: actions/upload-artifact@v4
+        with: { name: results-offline, path: results/, retention-days: 7 }
+
+  # Job 10：只有全部强制 Job 成功才发布。
+  release:
+    if: ${{ needs.meta.outputs.publish == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    needs: [meta, audit, native, python-wheels, node-runtime, rpms, physics-tests, training-tests, package, offline-test]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: false }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4
+        with: { name: release-zip, path: pkg }
+      - uses: actions/download-artifact@v4
+        with: { name: results-package, path: pkg-results }
+      - uses: actions/download-artifact@v4
+        with: { name: results-offline, path: offline-results }
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.meta.outputs.cuda == 'true' }}
+        with: { name: cuda-wheels, path: cuda-wheels }
+      - name: 汇总结果并生成最终报告
+        run: |
+          set -euo pipefail
+          mkdir -p all-results release
+          cp pkg-results/results/*.json all-results/ 2>/dev/null || true
+          cp offline-results/*.json all-results/ 2>/dev/null || true
+          PYTHONPATH=offline python3 -m kartsim_offline report --results all-results \
+            --out release/OFFLINE-REPORT.md
+          for manifest in pkg-results/out/*/manifests/dependency-manifest.json pkg-results/out/*/manifests/build-info.json; do
+            [ -f "$manifest" ] && cp "$manifest" release/
+          done
+          if [ -f offline-results/BENCHMARK-REPORT.md ]; then cp offline-results/BENCHMARK-REPORT.md release/; fi
+          cp pkg/*.zip pkg/*.zip.sha256 release/
+          ls -la release
+      - name: CUDA wheel 分卷（GitHub 单文件上限 2 GiB）
+        run: |
+          set -euo pipefail
+          if [ -d cuda-wheels ] && [ -n "$(ls -A cuda-wheels 2>/dev/null)" ]; then
+            version="${{ needs.meta.outputs.version }}"
+            archive="$PWD/release/kartsim-wheels-cuda128-cp311-v$version.zip"
+            ( cd cuda-wheels && zip -q -r "$archive" . )
+            size=$(stat -c %s "$archive")
+            echo "CUDA wheel 压缩包：$size 字节"
+            if [ "$size" -gt 1900000000 ]; then
+              split -b 1800M -d --suffix-length=3 "$archive" "$archive.part"
+              rm -f "$archive"
+              echo "已拆成 $(ls release/*.part* | wc -l) 卷"
+            fi
+          else
+            echo "没有 CUDA wheel，跳过"
+          fi
+      - name: 生成 SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release && sha256sum * > SHA256SUMS && cat SHA256SUMS
+      - name: 不允许覆盖已有 Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v${{ needs.meta.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::Release $tag 已经存在。改版本号，或手动删除后再发布。"
+            exit 1
+          fi
+      - name: 发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          tag="v${{ needs.meta.outputs.version }}"
+          notes=$(cat <<'EOF'
+          KartSim AI 训练环境（Fedora x86_64，离线）。
+
+          - 先读 ZIP 里的 `docs/INSTALL.md`
+          - 本页的 `OFFLINE-REPORT.md` 是这次构建的离线能力实测报告
+          - 游戏资源（p3553）因版权原因不在包内，需要用 `scripts/import-resources.sh` 导入
+          - CUDA 版 wheel 超过 GitHub 单文件 2 GiB 限制，按 `.part000…` 分卷，用 `scripts/join-wheels.sh` 合并
+          EOF
+          )
+          gh release create "$tag" release/* \
+            --title "KartSim 训练环境 v${{ needs.meta.outputs.version }}" \
+            --notes "$notes"
+      - name: 结果摘要
+        run: |
+          set -euo pipefail
+          {
+            echo "## 离线包 v${{ needs.meta.outputs.version }}"
+            echo
+            echo "- ZIP：$(du -h release/*.zip | head -n1)"
+            echo "- 断网验收：$(python3 -c "import json;d=json.load(open('all-results/offline-test.json'));print('通过' if d['status']=='ok' else f\"失败 {d['failed']} 步\")")"
+            echo
+            cat release/OFFLINE-REPORT.md
+          } >> "$GITHUB_STEP_SUMMARY"

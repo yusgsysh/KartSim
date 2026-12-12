@@ -1,0 +1,49 @@
+# KartSim 离线训练默认配置（Fedora x86_64 · 16 GiB 内存 · RTX 2060 6 GiB）
+#
+# 用法：
+#   ./scripts/train.sh --config configs/ppo.yaml
+#   ./scripts/train.sh --config configs/ppo.yaml --name village-r01 --resume
+#
+# 这里的每一项都会被翻译成 kart-train/webclone/rl/train.py 的同名参数
+# （下划线换连字符）。改不了的键会直接报错，不会悄悄忽略。
+# `./scripts/train.sh --dry-run` 可以只看最终命令行。
+
+# --- 跑哪张图、训多久 -------------------------------------------------------
+map: village_R01          # 地图编号；./scripts/train.sh --list-maps 可以列出可用地图
+hours: 1.0                # 训练时长（小时）；0.05 = 3 分钟，适合先验证环境
+
+# --- 并行规模（16 GiB 内存的保守默认，不要一次开 128 个环境）----------------
+workers: auto             # 模拟进程数：自动取 CPU 核数的 3/4，最多 8 个
+envs: auto                # 每个进程里的赛车数：自动按 64 条通道分配，最多 32
+pipeline: 2               # 两组进程轮流跑，模拟与选动作重叠
+repeat: 2                 # 每 2 个物理拍（32 ms）做一次决策 = 31.25 Hz
+
+# --- PPO 超参数（与上游默认一致）-------------------------------------------
+rollout: 256
+episode_steps: 1000
+epochs: 4
+minibatch: 4096
+lr: 0.0003
+clip: 0.2
+entropy: 0.01
+max_kl: 0.03
+rollback_patience: 3
+
+# --- 奖励与训练方式 ---------------------------------------------------------
+official: 0.25            # 25% 的练习从真实起跑线开始
+wall_penalty: 0.4         # 每次撞墙扣掉的“米数”
+finish_aware: true
+finish_drift_guard: false
+
+# --- 比赛设定 ---------------------------------------------------------------
+kart: 0                   # 0 = 练习车 V1
+mode: 个人                 # 个人 / 组队
+speed_version: 国服
+speed_tier: 标准
+
+# --- 计算设备 ---------------------------------------------------------------
+device: auto              # 有可用 CUDA 时用显卡，否则 CPU
+engine: js                # js = 上游默认并已验证；native = C++ 引擎，先跑 ./scripts/benchmark.sh --compare-engines
+torch_threads: auto
+eval_every: 20
+seed: 1

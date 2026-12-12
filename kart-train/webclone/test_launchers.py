@@ -38,6 +38,14 @@ class UnixToolsTest(unittest.TestCase):
 
     def setUp(self):
         self.bin = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        # The functions under test need a few real tools (uname, sed); link exactly
+        # those into the stand-in directory instead of leaving /usr/bin on PATH.
+        # Otherwise a machine whose /usr/bin has npm (Fedora, most CI runners) can
+        # never exercise the "npm is missing" branch.
+        for name in ("uname", "sed", "cat", "dirname", "grep", "cut", "tr"):
+            found = shutil.which(name)
+            if found:
+                (self.bin / name).symlink_to(found)
 
     def program(self, name, script):
         path = self.bin / name
@@ -46,9 +54,9 @@ class UnixToolsTest(unittest.TestCase):
 
     def sh(self, script):
         # KART_TOOL_DIRS empty: the Homebrew and python.org folders of this computer stay out of the search
-        result = subprocess.run(["sh", "-c", f'. "{ROOT / "webclone" / "unix_tools.sh"}"; {script}'],
+        result = subprocess.run(["/bin/sh", "-c", f'. "{ROOT / "webclone" / "unix_tools.sh"}"; {script}'],
                                 capture_output=True, text=True, stdin=subprocess.DEVNULL,
-                                env={"PATH": f"{self.bin}:/usr/bin:/bin", "HOME": str(self.bin), "KART_TOOL_DIRS": ""})
+                                env={"PATH": str(self.bin), "HOME": str(self.bin), "KART_TOOL_DIRS": ""})
         return result.returncode, result.stdout
 
     def test_scripts_parse(self):

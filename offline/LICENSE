@@ -1,0 +1,48 @@
+KartSim 训练离线包 —— 许可与第三方组件说明
+==========================================
+
+这个包把下面这些东西放在一起发布。逐项说明来源与许可，因为上游仓库没有声明
+统一的许可证，不能凭空给它按一个。
+
+
+1. KartSim 源码（client/、kart-train/、kart-native/、scripts/、offline/）
+-------------------------------------------------------------------------
+来自 https://github.com/kbl13350/KartSim 。该仓库在发布时**没有声明开源许可证**，
+仓库 README 只说明了哪些目录是开源的、哪些不在仓库里。本包按原样再分发这些源码，
+不额外授予任何权利；使用前请自行确认你对该仓库的使用权。
+
+kart-native/ 是同一套物理的 C++ 移植，和 kart-train/ 一样属于该仓库。
+
+2. 游戏资源（不在本包内）
+-------------------------
+跑跑卡丁车 p3553 的资源容器（约 3.5 GiB）、镜像里的美术与音频素材，版权属于原
+权利人。本包**不包含**它们，也没有把从它们派生的图片（赛道缩略图、车辆卡片）放进去。
+读取它们需要玩家自己提供的资源目录，见 docs/INSTALL.md。
+
+
+3. 运行时与依赖（二进制或 wheel）
+---------------------------------
+| 组件 | 版本记录位置 | 许可 |
+|---|---|---|
+| CPython 3.11（python-build-standalone） | manifests/dependency-manifest.json → python | PSF-2.0；构建脚本另见 astral-sh/python-build-standalone |
+| uv | manifests/dependency-manifest.json → uv | Apache-2.0 / MIT |
+| Node.js | manifests/dependency-manifest.json → node | MIT，附带的第三方组件见发行包内的 LICENSE |
+| PyTorch | manifests/dependency-manifest.json → torch | BSD-3-Clause |
+| numpy | manifests/dependency-manifest.json → numpy | BSD-3-Clause |
+| NVIDIA CUDA 运行库（nvidia-* wheel） | manifests/dependency-manifest.json → wheels | NVIDIA 的 CUDA 工具包最终用户许可协议（随 wheel 提供） |
+| esbuild / vite / typescript / three / pako / fflate / tsx | offline/node-packages 的缓存，版本由 client/package-lock.json 固定 | MIT / Apache-2.0 |
+
+NVIDIA 的**内核驱动**不在包内，也不由本包安装或升级；它由目标机器的发行版或
+NVIDIA 官方安装包提供，受 NVIDIA 自己的许可约束。
+
+每个 wheel 的 sha256 记录在 manifests/dependency-manifest.json，整包的文件摘要
+记录在 manifests/SHA256SUMS。第三方组件的完整许可文本随各自的发行包提供
+（wheel 内的 *.dist-info/licenses、Node 发行包内的 LICENSE）。
+
+4. 没有包含的组件
+-----------------
+- Gymnasium、TensorBoard：上游训练程序不使用它们（自己实现 PPO，日志写
+  progress.csv / log.txt），所以没有打包。
+- Bun：上游不用 Bun。
+- 系统 RPM（glibc、libstdc++、libgcc）：Fedora 自带，不复制系统核心库。
+- 任何训练好的模型或预训练权重：上游没有提供，包里也没有。

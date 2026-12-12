@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Prove the C++ engine needs nothing beyond the Fedora base system.
+# Runs INSIDE a clean, network-less Fedora container with the binary mounted at /d.
+#
+#   docker run --rm --network none -v "$PWD/dist:/d:ro" fedora:42 bash /ci/rpm-check.sh
+set -euo pipefail
+
+BINARY="${BINARY:-/d/kart-native-env}"
+echo "== ldd =="
+ldd "$BINARY"
+
+echo
+echo "== 每个动态库由哪个软件包提供 =="
+missing=0
+while IFS= read -r line; do
+  case "$line" in
+    *"=> not found"*) echo "缺失：$line"; missing=1 ;;
+    *"=> /"*)
+      path="$(printf '%s' "$line" | sed -e 's/.*=> //' -e 's/ (0x.*//')"
+      name="$(printf '%s' "$line" | sed -e 's/ (0x.*//' -e 's/^[[:space:]]*//' -e 's/ =>.*//')"
+      package="$(rpm -qf "$path" 2>/dev/null | head -n 1 || true)"
+      printf '%-24s %-46s %s\n' "$name" "$path" "${package:-未登记}"
+      ;;
+    /*)
+      path="$(printf '%s' "$line" | sed -e 's/ (0x.*//')"
+      package="$(rpm -qf "$path" 2>/dev/null | head -n 1 || true)"
+      printf '%-24s %-46s %s\n' "$(basename "$path")" "$path" "${package:-未登记}"
+      ;;
+  esac
+done < <(ldd "$BINARY")
+
+echo
+echo "== 工具链 =="
+gcc --version | head -n 1
+ldd --version | head -n 1
+
+if [ "$missing" -eq 1 ]; then
+  echo "结果：缺库"
+  exit 1
+fi
+echo "结果：只依赖 Fedora 基本系统"

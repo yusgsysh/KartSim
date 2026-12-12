@@ -1,0 +1,9 @@
+# Direct Python dependencies of the trainer, as upstream declares them
+# (kart-train/webclone/requirements.txt: numpy>=1.26, torch>=2.2).
+#
+# This file is what the build uses to fill offline/python-wheels and to write
+# manifests/requirements.lock. The lock file inside the package is what the
+# installer uses; it pins every transitive package too, so an offline install
+# resolves nothing.
+numpy>=1.26
+torch>=2.2

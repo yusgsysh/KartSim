@@ -32,3 +32,15 @@ client/build/
 
 # docker-start 生成的证书（客户端镜像的 HTTPS）
 /docker-data/
+
+# 离线训练包：下载/生成的依赖产物不进仓库（由 GitHub Actions 组装并发布）
+/offline/python/
+/offline/python-wheels/
+/offline/python-wheels-cuda/
+/offline/node/
+/offline/node-packages/cache/
+/offline/node-packages/*.tar
+/offline/install-state.json
+/offline/checksums/*.sha256
+/benchmark-*/
+/release-*/
