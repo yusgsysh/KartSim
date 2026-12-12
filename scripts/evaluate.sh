@@ -32,6 +32,9 @@ done
 
 [ -n "$CHECKPOINT" ] || kart_die "要给 --checkpoint PATH（训练目录里的 best.pt 或 last.pt）。"
 [ -f "$CHECKPOINT" ] || kart_die "找不到 checkpoint：$CHECKPOINT"
+# train.py runs from kart-train/webclone/rl, so a relative path given here would
+# be resolved against that folder instead of where the user typed it.
+CHECKPOINT="$(CDPATH= cd -- "$(dirname -- "$CHECKPOINT")" && pwd)/$(basename -- "$CHECKPOINT")"
 kart_require_venv
 kart_use_node || kart_die "没有 Node.js 运行时。"
 

@@ -33,6 +33,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+kart_require_host_python
 kart_require_venv
 kart_use_node || kart_die "没有 Node.js 运行时。"
 

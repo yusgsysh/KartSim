@@ -57,6 +57,9 @@ kart_require_host_python() {
 
 # The offline tooling itself.
 kart_tool() {
+  # Every script that reaches this needs the host interpreter; asking for it here
+  # means a missing call cannot turn into "unbound variable" halfway through.
+  [ -n "${KART_HOST_PYTHON:-}" ] || kart_require_host_python
   PYTHONPATH="$KART_OFFLINE${PYTHONPATH:+:$PYTHONPATH}" "$KART_HOST_PYTHON" -m kartsim_offline "$@"
 }
 
