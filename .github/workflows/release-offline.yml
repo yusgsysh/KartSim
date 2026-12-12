@@ -423,7 +423,7 @@ jobs:
           ls -la results
       - name: 组装（只出目录，报告加完再打包）
         env:
-          KARTSIM_CXX: g++ (Fedora ${{ env.FEDORA_IMAGE }})
+          KARTSIM_CXX: "g++ (Fedora 42 container)"
           KARTSIM_BUILD_RUN: ${{ github.run_id }}
         run: |
           set -euo pipefail
