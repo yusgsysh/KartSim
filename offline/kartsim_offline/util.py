@@ -27,6 +27,9 @@ EXCLUDED_RELATIVE = {
     "kart-train/webclone/rl/for-game",
     "kart-train/webclone/local",
     "kart-train/webclone/state.json",
+    # A game recording used only as the appearance of exported ghosts; it is
+    # someone else's content, so it is not redistributed. Training unaffected.
+    "kart-train/webclone/evidence/result_r01.ksv",
 }
 EXCLUDED_NAMES = {"Thumbs.db", "desktop.ini", ".DS_Store"}
 EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".log", ".bak", ".tmp", ".part"}

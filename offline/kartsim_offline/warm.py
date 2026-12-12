@@ -24,6 +24,14 @@ from . import util
 from .paths import Layout
 
 ENTRIES = ("env-server", "rho-extract", "ksv-info", "ksv-graft", "ksv-merge", "track-info")
+# Files the bundles expect next to the client sources. setup_env.py places them
+# the same way; the package keeps the sources under webclone/ instead of copying
+# them at install time.
+PLACED = {
+    "esbuild-bench.mjs": "bench",
+    "practiceV1-param.xml": "evidence",
+    "result_r01.ksv": "evidence",
+}
 
 
 def _import_trainer(layout: Layout):
@@ -53,12 +61,28 @@ def sync_sources(layout: Layout, say=print) -> bool:
     return True
 
 
+def place(layout: Layout, client: Path, say=print) -> None:
+    """Copy the few loose files the bundles read into the build copy."""
+    for name, folder in PLACED.items():
+        source = layout.webclone / folder / name
+        target = client / name
+        if not source.is_file():
+            if name == "result_r01.ksv":
+                say("[警告] 没有 result_r01.ksv：训练照常，但不会保存幽灵录像（--evolution 会自动关闭）。")
+                continue
+            raise util.Problem(f"缺少 {source}：训练需要它，包不完整。")
+        if target.exists() and target.read_bytes() == source.read_bytes():
+            continue
+        shutil.copyfile(source, target)
+
+
 def bundle(layout: Layout, say=print) -> None:
     """Copy the bench sources into the build copy and bundle the entries with esbuild."""
     train = _import_trainer(layout)
     client = train.CLIENT
     if not client.is_dir():
         raise util.Problem(f"构建副本不存在：{client}")
+    place(layout, client, say)
     for name in train.SOURCES:
         source, target = train.BENCH / name, client / name
         if not target.exists() or source.read_bytes() != target.read_bytes():
