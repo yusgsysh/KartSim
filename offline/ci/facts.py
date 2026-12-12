@@ -206,7 +206,13 @@ def pbs(series: str) -> int:
     import urllib.request
 
     url = "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest"
-    with urllib.request.urlopen(url, timeout=60) as response:
+    request = urllib.request.Request(url, headers={"Accept": "application/vnd.github+json"})
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token:
+        # Unauthenticated calls are limited to 60 per hour per address, which a
+        # shared runner can exhaust; the token lifts that.
+        request.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(request, timeout=60) as response:
         assets = json.load(response).get("assets", [])
     pattern = _re.compile(rf"cpython-{_re.escape(series)}\.\d+\+.*x86_64-unknown-linux-gnu-install_only\.tar\.gz$")
     for asset in assets:

@@ -161,6 +161,8 @@ jobs:
           curl -LsSf https://astral.sh/uv/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: 包内 Python（python-build-standalone）
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           mkdir -p dist/python dist/bin
@@ -378,6 +380,9 @@ jobs:
           set -euo pipefail
           cd client && npm ci --no-audit --no-fund && cd ..
           PYTHONPATH=offline /tmp/venv/bin/python -m kartsim_offline warm --root "$PWD" --skip-profiles
+          # The build copy resolves esbuild from its own folder; hardlink the
+          # packages so the bench/race-viewer tests run the way upstream runs them.
+          cp -al client/node_modules kart-train/webclone/KartSim-src/client/node_modules
       - name: kart-train 的测试
         run: |
           set -euo pipefail
