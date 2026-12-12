@@ -356,6 +356,8 @@ jobs:
         with: { node-version: '22' }
       - uses: actions/download-artifact@v4
         with: { name: python-runtime, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: python-wheels-cpu, path: dist/wheels }
       - name: 用包里的 Python 与 wheel 建环境
         run: |
           set -euo pipefail
