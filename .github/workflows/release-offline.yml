@@ -413,13 +413,21 @@ jobs:
         with: { name: node-runtime, path: artifacts/node }
       - uses: actions/download-artifact@v4
         with: { name: native-bin, path: artifacts/native }
+      - name: 取回每个 Job 的结果文件
+        uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: artifacts/results
+          merge-multiple: true
       - name: 汇总 Job 结果
         run: |
           set -euo pipefail
           mkdir -p results
-          for name in audit native rpms physics training; do
-            cp "artifacts/$name"/*.json results/ 2>/dev/null || true
-          done
+          # Every job's facts, so the report snapshot inside the ZIP can say
+          # "packaged" only where a job actually produced that artifact.
+          cp artifacts/results/*.json results/ 2>/dev/null || true
+          cp artifacts/python/results/*.json results/ 2>/dev/null || true
+          cp artifacts/node/results/*.json results/ 2>/dev/null || true
           ls -la results
       - name: 组装（只出目录，报告加完再打包）
         env:
