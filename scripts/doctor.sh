@@ -11,24 +11,30 @@ set -u
 
 json=""
 full=""
-for argument in "$@"; do
-  case "$argument" in
-    --json) json="--json" ;;
-    --full) full="--full" ;;
-    -h|--help) sed -n '2,10p' "$0"; exit 0 ;;
-    *) kart_die "不认识的参数：$argument" ;;
+gate=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --json) json="--json"; shift ;;
+    --full) full="--full"; shift ;;
+    --gate) gate="${2:-any}"; shift 2 ;;
+    --gate=*) gate="${1#*=}"; shift ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    *) kart_die "不认识的参数：$1" ;;
   esac
 done
 
-kart_head "KartSim 训练环境检查 v$(kart_version)"
+gate_args=()
+[ -n "$gate" ] && gate_args=(--gate "$gate")
+
 kart_require_host_python
 if [ -n "$json" ]; then
-  kart_tool doctor --root "$KART_ROOT" --json ${full:+"$full"}
+  kart_tool doctor --root "$KART_ROOT" --json ${full:+"$full"} "${gate_args[@]}"
   exit $?
 fi
 
+kart_head "KartSim 训练环境检查 v$(kart_version)"
 kart_note "包目录：$KART_ROOT"
-kart_tool doctor --root "$KART_ROOT" ${full:+"$full"}
+kart_tool doctor --root "$KART_ROOT" ${full:+"$full"} "${gate_args[@]}"
 code=$?
 
 kart_say ""

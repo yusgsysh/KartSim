@@ -496,12 +496,11 @@ jobs:
       - name: 准备目标系统（只有这一步联网）
         run: |
           set -euo pipefail
-          docker build -t kartsim-offline-test - <<'EOF'
-          FROM fedora:42
-          RUN dnf install -y --setopt=install_weak_deps=False tar unzip python3 findutils gzip xz \
-              && dnf clean all
-          WORKDIR /work
-          EOF
+          printf '%s\n' \
+            'FROM fedora:42' \
+            'RUN dnf install -y --setopt=install_weak_deps=False tar unzip python3 findutils gzip xz && dnf clean all' \
+            'WORKDIR /work' > /tmp/Dockerfile.offline-test
+          docker build -t kartsim-offline-test -f /tmp/Dockerfile.offline-test /tmp
           mkdir -p pkg/extracted
           cd pkg/extracted
           unzip -q ../*.zip
