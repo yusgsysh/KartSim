@@ -221,9 +221,12 @@ jobs:
       - name: 整理上传目录
         run: |
           set -euo pipefail
+          # A tar, not a folder: CI artifacts do not preserve symlinks (they turn
+          # bin/python3 into a third 39 MB copy of the binary) and that is exactly
+          # the kind of thing this package cannot afford to get wrong.
           mkdir -p bundle
-          cp -a dist/python bundle/python
-          mkdir -p bundle/bin && cp dist/bin/uv bundle/bin/uv
+          tar -cf bundle/python.tar -C dist/python .
+          cp dist/bin/uv bundle/uv
           cp -a results bundle/results
       - uses: actions/upload-artifact@v4
         with: { name: python-wheels-cpu, path: dist/wheels, retention-days: 7 }
@@ -285,8 +288,10 @@ jobs:
       - name: 整理上传目录
         run: |
           set -euo pipefail
+          # Same reason as the Python runtime: bin/npm is a symlink, and a
+          # flattened symlink is a broken npm.
           mkdir -p bundle
-          cp -a dist/node bundle/node
+          tar -cf bundle/node.tar -C dist/node .
           cp dist/npm-cache.tar bundle/
           cp -a results bundle/results
       - uses: actions/upload-artifact@v4
@@ -361,12 +366,12 @@ jobs:
       - name: 用包里的 Python 与 wheel 建环境
         run: |
           set -euo pipefail
-          # Artifacts do not carry file modes: restore them before using the runtime.
-          chmod -R u+rwX dist/python/bin dist/bin
-          chmod 755 dist/bin/uv dist/python/bin/python3*
+          mkdir -p dist/python
+          tar -xf dist/python.tar -C dist/python
+          chmod -R u+rwX dist/python/bin dist/uv
           # --seed puts pip in the venv: upstream's worker tests import pip._vendor.
-          dist/bin/uv venv --seed --python "$PWD/dist/python/bin/python3" /tmp/venv
-          dist/bin/uv pip install --python /tmp/venv/bin/python --no-index --find-links dist/wheels \
+          dist/uv venv --seed --python "$PWD/dist/python/bin/python3" /tmp/venv
+          dist/uv pip install --python /tmp/venv/bin/python --no-index --find-links dist/wheels \
             --no-progress -r dist/results/requirements.lock
           /tmp/venv/bin/python -c 'import numpy, torch;print(numpy.__version__, torch.__version__)'
       - name: 准备训练用的构建副本（和安装脚本做的是同一件事）
@@ -422,6 +427,10 @@ jobs:
           set -euo pipefail
           mkdir -p out
           fedora="${FEDORA_IMAGE#fedora:}"
+          mkdir -p artifacts/node/node artifacts/python/python
+          tar -xf artifacts/node/node.tar -C artifacts/node/node
+          tar -xf artifacts/python/python.tar -C artifacts/python/python
+          chmod -R u+rwX artifacts/python/bin artifacts/python/python/bin artifacts/node/node/bin
           args=(
             --dest out
             --version "${{ needs.meta.outputs.version }}"
@@ -431,7 +440,7 @@ jobs:
             --node-dir artifacts/node/node
             --npm-cache artifacts/node/npm-cache.tar
             --python-dir artifacts/python/python
-            --uv artifacts/python/bin/uv
+            --uv artifacts/python/uv
             --lock artifacts/python/results/requirements.lock
             --fedora "$fedora"
             --stage-only

@@ -309,12 +309,14 @@ def assemble(build: Build, say=print) -> Path:
     stage_layout.rpms.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source / "offline" / "RPMS.md", stage_layout.rpms / "README.md")
 
-    # assets/: indexes travel, containers do not.
+    # assets/: indexes travel, containers do not. The import note sits next to
+    # the packs directory rather than inside it, because import-resources.sh
+    # replaces assets/p3553 with a symlink to the player's own containers.
     stage_layout.asset_indexes.mkdir(parents=True, exist_ok=True)
     for name in ("resources", "archive-index"):
         shutil.copyfile(source / "mirror" / "__p3553" / name, stage_layout.asset_indexes / name)
-    stage_layout.asset_packs.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source / "offline" / "ASSET-IMPORT.md", stage_layout.asset_packs / "IMPORT.md")
+    stage_layout.assets.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source / "offline" / "ASSET-IMPORT.md", stage_layout.assets / "IMPORT.md")
 
     (stage / "VERSION").write_text(build.version + "\n", "utf-8")
     for script in (stage / "scripts").glob("*.sh"):

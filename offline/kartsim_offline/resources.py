@@ -90,16 +90,16 @@ def link(layout: Layout, directory: Path, copy: bool = False) -> dict:
     if destination.is_symlink():
         destination.unlink()
     elif destination.is_dir():
-        leftovers = [path for path in destination.iterdir() if path.name != "IMPORT.md"]
+        leftovers = [path for path in destination.iterdir()]
         if leftovers:
             if not copy:
                 raise util.Problem(
-                    f"{destination} 里已经有资源文件了。想换成 {directory}，先删掉它，"
+                    f"{destination} 里已经有文件了。想换成 {directory}，先删掉它，"
                     "或者加 --copy 让脚本覆盖。"
                 )
             shutil.rmtree(destination)
         else:
-            shutil.rmtree(destination)
+            destination.rmdir()
     destination.parent.mkdir(parents=True, exist_ok=True)
     if copy:
         util.run(["cp", "-a", str(directory) + "/.", str(destination)], check=True)
