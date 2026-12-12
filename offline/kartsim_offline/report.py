@@ -70,13 +70,17 @@ def rows(results: dict) -> list:
         "run": _cell(YES if done("torch-import") else UNKNOWN),
         "note": f"实际版本 {python.get('torch', '未记录')}",
     })
+    cuda_wheels = bool(python.get("cuda_wheels")) or bool(python.get("nvidia_wheels")) \
+        or "+cu" in str(python.get("torch_cuda") or "")
     table.append({
         "component": "CUDA Runtime（wheel 内）",
-        "packaged": _cell(YES if python.get("torch", "").find("+cu") >= 0 or python.get("nvidia_wheels") else NO),
-        "install": _cell(YES if done("python-venv") else UNKNOWN),
+        "packaged": _cell(YES if cuda_wheels else NO, "单独分卷资产" if cuda_wheels else ""),
+        "install": _cell(YES if offline.get("cuda_installed") else UNKNOWN,
+                         "" if offline.get("cuda_installed") else "断网验收用的是 CPU wheel"),
         "run": _cell(YES if offline.get("cuda_ok") else UNKNOWN,
                      "" if offline.get("cuda_ok") else "构建机没有 NVIDIA 显卡"),
-        "note": "随 torch 的 pip wheel 提供，没有单独的 CUDA Toolkit",
+        "note": "cu128 wheel 随 torch 的 pip wheel 提供，没有单独的 CUDA Toolkit；"
+                "因为超过 GitHub 单文件上限，作为分卷资产单独发布",
     })
     table.append({
         "component": "NVIDIA Driver",

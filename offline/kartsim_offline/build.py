@@ -48,6 +48,9 @@ class Build:
     cuda_lock: Path | None = None
     fedora: str = "42"
     zip: bool = True
+    # The cu128 wheelhouse ships as its own (split) release asset because it is
+    # larger than GitHub's 2 GiB limit; the manifest still records every file.
+    cuda_external: bool = False
     notes: list = field(default_factory=list)
 
     @property
@@ -297,7 +300,7 @@ def assemble(build: Build, say=print) -> Path:
         shutil.copytree(build.wheels, stage_layout.wheels, symlinks=True)
     if build.node:
         shutil.copytree(build.node, stage_layout.node, symlinks=True)
-    if build.wheels_cuda:
+    if build.wheels_cuda and not build.cuda_external:
         target = stage_layout.wheels_cuda
         target.mkdir(parents=True, exist_ok=True)
         for path in Path(build.wheels_cuda).glob("*.whl"):
