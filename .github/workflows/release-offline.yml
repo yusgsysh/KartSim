@@ -448,9 +448,10 @@ jobs:
             --fedora "$fedora"
             --stage-only
           )
-          if [ "${{ needs.meta.outputs.cuda }}" = "true" ] && [ -d artifacts/wheels-cuda ]; then
-            args+=(--cuda-wheels-dir artifacts/wheels-cuda)
-          fi
+          # The cu128 wheelhouse is deliberately NOT put into the main ZIP: it is
+          # ~2.7 GiB, which would push the archive past GitHub's 2 GiB release
+          # asset limit and duplicate the separate CUDA asset. Only its lock file
+          # travels, so an install with joined wheels resolves nothing.
           if [ -f artifacts/python/results/requirements-cuda.lock ]; then
             args+=(--cuda-lock artifacts/python/results/requirements-cuda.lock)
           fi
