@@ -297,19 +297,11 @@ def assemble(build: Build, say=print) -> Path:
         shutil.copytree(build.wheels, stage_layout.wheels, symlinks=True)
     if build.node:
         shutil.copytree(build.node, stage_layout.node, symlinks=True)
-        link = stage_layout.bin / "node"
-        if link.exists() or link.is_symlink():
-            link.unlink()
-        link.symlink_to("../offline/node/bin/node")
     if build.wheels_cuda:
         target = stage_layout.wheels_cuda
         target.mkdir(parents=True, exist_ok=True)
         for path in Path(build.wheels_cuda).glob("*.whl"):
             shutil.copyfile(path, target / path.name)
-        link = stage_layout.bin / "wheels-cuda"
-        if link.exists() or link.is_symlink():
-            link.unlink()
-        link.symlink_to("../offline/python-wheels-cuda")
     if build.node_modules_cache:
         target = stage_layout.npm_cache
         target.mkdir(parents=True, exist_ok=True)
@@ -337,6 +329,7 @@ def assemble(build: Build, say=print) -> Path:
             build.notes.append("没有 requirements.lock：安装时会从 wheel 目录解析依赖")
 
     facts = write_manifests(build, stage_layout, say)
+    repair_modes(stage, say)
     write_sums(stage, say)
     return stage
 
@@ -388,6 +381,29 @@ def _sum_lines(stage: Path):
         yield f"{util.sha256_file(path)}  {relative}"
 
 
+def _is_executable(relative: Path) -> bool:
+    """Files that must keep the executable bit after a round trip through an artifact."""
+    text = relative.as_posix()
+    return text.startswith(("bin/", "scripts/")) or "/bin/" in text or "/scripts/" in text
+
+
+def repair_modes(stage: Path, say=print) -> int:
+    """Restore +x on bin/scripts: CI artifacts do not carry file modes."""
+    fixed = 0
+    for path in sorted(stage.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        if not _is_executable(path.relative_to(stage)):
+            continue
+        mode = path.stat().st_mode
+        if not mode & 0o111:
+            path.chmod(mode | 0o755)
+            fixed += 1
+    if fixed:
+        say(f"[做] 恢复了 {fixed} 个可执行文件的权限（CI 产物不带文件模式）")
+    return fixed
+
+
 def make_zip(stage: Path, out: Path, say=print) -> Path:
     out.parent.mkdir(parents=True, exist_ok=True)
     temporary = out.with_suffix(out.suffix + ".part")
@@ -406,7 +422,8 @@ def make_zip(stage: Path, out: Path, say=print) -> Path:
                 continue
             info = zipfile.ZipInfo(str(arcname), ZIP_DATE)
             info.compress_type = zipfile.ZIP_DEFLATED
-            info.external_attr = (stat.S_IFREG | (0o755 if os.access(path, os.X_OK) else 0o644)) << 16
+            executable = _is_executable(path.relative_to(stage)) or os.access(path, os.X_OK)
+            info.external_attr = (stat.S_IFREG | (0o755 if executable else 0o644)) << 16
             with path.open("rb") as handle, archive.open(info, "w") as target:
                 shutil.copyfileobj(handle, target, 1 << 20)
     temporary.replace(out)

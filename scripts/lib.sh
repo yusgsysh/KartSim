@@ -120,19 +120,27 @@ kart_tool_venv() {
   PYTHONPATH="$KART_OFFLINE${PYTHONPATH:+:$PYTHONPATH}" "$KART_VENV_PY" -m kartsim_offline "$@"
 }
 
+kart_python_runs() {
+  [ -x "$1" ] || return 1
+  "$1" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1
+}
+
 kart_pick_python() {
   # $1: explicit --python, may be empty. Prints the interpreter to build the venv from.
   if [ -n "${1:-}" ]; then
-    [ -x "$1" ] || kart_die "--python 指向的 $1 不存在或不可执行。"
+    kart_python_runs "$1" || kart_die "--python 指向的 $1 不存在、不可执行，或者不是 Python 3.10 以上。"
     printf '%s' "$1"; return 0
   fi
-  if [ -x "$KART_OFFLINE/python/bin/python3" ]; then
-    printf '%s' "$KART_OFFLINE/python/bin/python3"; return 0
-  fi
-  local versioned
-  versioned="$(ls -d "$KART_OFFLINE"/python/*/bin/python3 2>/dev/null | head -n 1 || true)"
-  if [ -n "$versioned" ]; then printf '%s' "$versioned"; return 0; fi
-  kart_warn "包里没有独立的 Python 运行时，改用系统的 $(kart_host_python)。"
+  # python-build-standalone's bin/python3 is a symlink to bin/python3.11; a
+  # tool that does not restore symlinks would leave a short text file there, so
+  # every candidate is actually executed before it is chosen.
+  local candidate
+  for candidate in "$KART_OFFLINE/python/bin/python3" "$KART_OFFLINE/python/bin/python3.11" \
+                   "$KART_OFFLINE"/python/*/bin/python3; do
+    [ -e "$candidate" ] || continue
+    if kart_python_runs "$candidate"; then printf '%s' "$candidate"; return 0; fi
+  done
+  kart_warn "包里没有可用的独立 Python 运行时，改用系统的 $(kart_host_python)。"
   kart_host_python
 }
 
