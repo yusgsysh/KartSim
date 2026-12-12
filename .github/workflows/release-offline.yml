@@ -174,15 +174,18 @@ jobs:
       - name: 下载 wheel
         run: |
           set -euo pipefail
-          python3 -m venv /tmp/dl
-          /tmp/dl/bin/pip install --quiet --upgrade pip
+          # Download with the packaged 3.11, not the runner's Python: the wheels
+          # must match the ABI of the interpreter that ships in the ZIP (cp311).
+          uv venv --python "$PWD/dist/python/bin/python3" /tmp/dl
+          uv pip install --python /tmp/dl/bin/python --quiet pip
+          /tmp/dl/bin/python -c 'import sys;print("downloading for", sys.version)'
           mkdir -p dist/wheels dist/wheels-cuda
           echo "== CPU =="
-          /tmp/dl/bin/pip download -d dist/wheels --only-binary=:all: -r offline/requirements.in \
+          /tmp/dl/bin/python -m pip download -d dist/wheels --only-binary=:all: -r offline/requirements.in \
             --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
           if [ "${{ needs.meta.outputs.cuda }}" = "true" ]; then
             echo "== CUDA 12.8 =="
-            /tmp/dl/bin/pip download -d dist/wheels-cuda --only-binary=:all: -r offline/requirements.in \
+            /tmp/dl/bin/python -m pip download -d dist/wheels-cuda --only-binary=:all: -r offline/requirements.in \
               --index-url https://download.pytorch.org/whl/cu128 --extra-index-url https://pypi.org/simple
           fi
           du -sh dist/wheels dist/wheels-cuda || true
@@ -333,10 +336,12 @@ jobs:
           set -euo pipefail
           mkdir -p results
           cd client
+          # Only the resource-free suites: the vehicle/world tests read the p3553
+          # containers, which are not in this repository (copyright) and are not
+          # needed to check physics or driving.
           set +e
           node --import ./src/physics/node-raw-test-hook.mjs --import tsx --test \
-            src/physics/*.test.ts src/driving/*.test.ts src/vehicle/*.test.ts \
-            src/world/*.test.mjs src/world/*.test.ts \
+            src/physics/*.test.ts src/driving/*.test.ts \
             > ../results/physics-tests.log 2>&1
           code=$?
           set -e

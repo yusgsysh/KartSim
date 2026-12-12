@@ -30,8 +30,8 @@ while IFS= read -r line; do
 done < <(ldd "$BINARY")
 
 echo
-echo "== 工具链 =="
-gcc --version | head -n 1
+echo "== 工具链（干净的基础镜像里可能没有编译器，这是正常的）=="
+command -v gcc >/dev/null 2>&1 && gcc --version | head -n 1 || echo "gcc: 基础镜像未安装"
 ldd --version | head -n 1
 
 if [ "$missing" -eq 1 ]; then
